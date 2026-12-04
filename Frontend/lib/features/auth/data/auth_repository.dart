@@ -1,0 +1,116 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../core/network/api_client.dart';
+import '../../../core/network/api_exception.dart';
+import '../../../core/storage/token_storage.dart';
+
+final authRepositoryProvider = Provider<AuthRepository>(
+  (ref) => AuthRepository(
+    ref.watch(apiClientProvider),
+    ref.watch(tokenStorageProvider),
+  ),
+);
+
+/// Sumber data autentikasi ke Laravel.
+///
+/// Semua method mengembalikan profil user dalam bentuk map sesuai
+/// `UserResource` backend, sehingga UI tidak perlu tahu bentuk respons mentah.
+class AuthRepository {
+  AuthRepository(this._client, this._tokenStorage);
+
+  final ApiClient _client;
+  final TokenStorage _tokenStorage;
+
+  static const _invalidResponse = ApiException(
+    message: 'Respons server tidak valid.',
+    code: 'invalid_response',
+  );
+
+  Future<Map<String, dynamic>> register({
+    required String name,
+    required String email,
+    required String password,
+  }) async {
+    final data = await _client.post('/auth/register', data: {
+      'name': name,
+      'email': email,
+      'password': password,
+    });
+    return _persistAuthPayload(data);
+  }
+
+  Future<Map<String, dynamic>> login({
+    required String email,
+    required String password,
+  }) async {
+    final data = await _client.post('/auth/login', data: {
+      'email': email,
+      'password': password,
+    });
+    return _persistAuthPayload(data);
+  }
+
+  /// Logout selalu membersihkan token lokal, termasuk saat server tidak bisa
+  /// dihubungi, supaya pengguna tetap bisa keluar dari perangkat ini.
+  Future<void> logout() async {
+    try {
+      await _client.post('/auth/logout');
+    } on ApiException {
+      // Token mungkin sudah tidak valid di server; tetap lanjut bersihkan.
+    } finally {
+      await _tokenStorage.clear();
+    }
+  }
+
+  /// Mengembalikan profil user untuk token tersimpan, atau `null` bila belum
+  /// login / token sudah tidak berlaku.
+  Future<Map<String, dynamic>?> me() async {
+    final token = await _tokenStorage.read();
+    if (token == null || token.isEmpty) return null;
+
+    try {
+      final data = await _client.get('/me');
+      return _userFrom(data);
+    } on ApiException catch (error) {
+      if (error.statusCode == 401) {
+        await _tokenStorage.clear();
+        return null;
+      }
+      rethrow;
+    }
+  }
+
+  Future<Map<String, dynamic>> updateProfile({
+    String? name,
+    String? bio,
+    bool? isTutor,
+  }) async {
+    final data = await _client.patch('/me', data: {
+      'name': ?name,
+      'bio': ?bio,
+      'is_tutor': ?isTutor,
+    });
+    return _userFrom(data);
+  }
+
+  Future<Map<String, dynamic>> _persistAuthPayload(dynamic data) async {
+    final user = _userFrom(data);
+    final token = data is Map ? data['token'] : null;
+
+    if (token is! String || token.isEmpty) {
+      throw _invalidResponse;
+    }
+
+    await _tokenStorage.write(token);
+    return user;
+  }
+
+  /// Menerima `{user: ...}` (register/login) atau `{data: ...}` (GET/PATCH /me).
+  Map<String, dynamic> _userFrom(dynamic data) {
+    if (data is Map) {
+      final user = data['user'] ?? data['data'];
+      if (user is Map) return Map<String, dynamic>.from(user);
+    }
+    throw _invalidResponse;
+  }
+}

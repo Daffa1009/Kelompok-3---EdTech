@@ -1,0 +1,75 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import 'data/auth_repository.dart';
+
+/// Sesi login aktif: berisi profil user, atau `null` bila belum login.
+final authStateProvider =
+    NotifierProvider<AuthNotifier, AsyncValue<Map<String, dynamic>?>>(
+      AuthNotifier.new,
+    );
+
+class AuthNotifier extends Notifier<AsyncValue<Map<String, dynamic>?>> {
+  @override
+  AsyncValue<Map<String, dynamic>?> build() {
+    Future.microtask(_restoreSession);
+    return const AsyncValue.loading();
+  }
+
+  /// Muat `/me` saat app dibuka untuk memulihkan sesi dari token tersimpan.
+  Future<void> _restoreSession() async {
+    try {
+      final user = await ref.read(authRepositoryProvider).me();
+      state = AsyncData(user);
+    } catch (_) {
+      // Gangguan jaringan/server: jangan hapus token, tapi tampilkan sebagai
+      // belum login supaya pengguna bisa mencoba masuk lagi.
+      state = const AsyncData(null);
+    }
+  }
+
+  /// Muat ulang profil dari server, mis. setelah gangguan jaringan.
+  Future<void> refresh() async {
+    state = const AsyncValue.loading();
+    await _restoreSession();
+  }
+
+  Future<void> signUp({
+    required String email,
+    required String password,
+    required String fullName,
+  }) async {
+    final user = await ref
+        .read(authRepositoryProvider)
+        .register(name: fullName, email: email, password: password);
+    state = AsyncData(user);
+  }
+
+  Future<void> signIn({required String email, required String password}) async {
+    final user = await ref
+        .read(authRepositoryProvider)
+        .login(email: email, password: password);
+    state = AsyncData(user);
+  }
+
+  Future<void> signOut() async {
+    await ref.read(authRepositoryProvider).logout();
+    state = const AsyncData(null);
+  }
+
+  Future<void> updateTutor(bool value) async {
+    final user = await ref
+        .read(authRepositoryProvider)
+        .updateProfile(isTutor: value);
+    state = AsyncData(user);
+  }
+}
+
+/// Profil user yang sedang login, mengikuti [authStateProvider].
+final profileProvider = Provider<AsyncValue<Map<String, dynamic>?>>(
+  (ref) => ref.watch(authStateProvider),
+);
+
+/// Data ringkas user yang sedang login.
+final currentUserProvider = Provider<Map<String, dynamic>?>(
+  (ref) => ref.watch(authStateProvider).value,
+);

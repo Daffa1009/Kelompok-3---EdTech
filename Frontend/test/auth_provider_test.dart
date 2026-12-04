@@ -1,0 +1,127 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:ajarin/features/auth/auth_provider.dart';
+import 'package:ajarin/features/auth/data/auth_repository.dart';
+
+class _FakeAuthRepository implements AuthRepository {
+  _FakeAuthRepository({this.user});
+
+  Map<String, dynamic>? user;
+  int meCalls = 0;
+  bool loggedOut = false;
+
+  @override
+  Future<Map<String, dynamic>?> me() async {
+    meCalls++;
+    return user;
+  }
+
+  @override
+  Future<Map<String, dynamic>> login({
+    required String email,
+    required String password,
+  }) async {
+    return user!;
+  }
+
+  @override
+  Future<Map<String, dynamic>> register({
+    required String name,
+    required String email,
+    required String password,
+  }) async {
+    return user!;
+  }
+
+  @override
+  Future<void> logout() async {
+    loggedOut = true;
+  }
+
+  @override
+  Future<Map<String, dynamic>> updateProfile({
+    String? name,
+    String? bio,
+    bool? isTutor,
+  }) async {
+    user = {
+      ...user!,
+      'name': ?name,
+      'bio': ?bio,
+      'is_tutor': ?isTutor,
+    };
+    return user!;
+  }
+}
+
+const _user = {
+  'id': 1,
+  'name': 'Siti Rahma',
+  'email': 'siti@example.com',
+  'is_tutor': false,
+};
+
+void main() {
+  ProviderContainer containerWith(AuthRepository repository) {
+    final container = ProviderContainer(
+      overrides: [authRepositoryProvider.overrideWithValue(repository)],
+    );
+    addTearDown(container.dispose);
+    return container;
+  }
+
+  test('memulihkan sesi dari GET /me saat app dibuka', () async {
+    final repository = _FakeAuthRepository(user: {..._user});
+    final container = containerWith(repository);
+
+    container.read(authStateProvider.notifier);
+    expect(container.read(authStateProvider), isA<AsyncLoading>());
+
+    await Future<void>.delayed(Duration.zero);
+
+    expect(repository.meCalls, 1);
+    expect(container.read(authStateProvider).value?['email'], 'siti@example.com');
+  });
+
+  test('tanpa sesi tersimpan state menjadi null', () async {
+    final container = containerWith(_FakeAuthRepository());
+
+    container.read(authStateProvider.notifier);
+    await Future<void>.delayed(Duration.zero);
+
+    expect(container.read(authStateProvider).value, isNull);
+  });
+
+  test('login menyimpan user dan updateTutor memperbarui profil', () async {
+    final repository = _FakeAuthRepository(user: {..._user});
+    final container = containerWith(repository);
+
+    container.read(authStateProvider.notifier);
+    await Future<void>.delayed(Duration.zero);
+
+    await container.read(authStateProvider.notifier).signIn(
+          email: 'siti@example.com',
+          password: 'rahasia123',
+        );
+    expect(container.read(authStateProvider).value?['name'], 'Siti Rahma');
+
+    await container.read(authStateProvider.notifier).updateTutor(true);
+    expect(container.read(authStateProvider).value?['is_tutor'], isTrue);
+    expect(container.read(currentUserProvider)?['is_tutor'], isTrue);
+    expect(container.read(profileProvider).value?['is_tutor'], isTrue);
+  });
+
+  test('logout membersihkan state', () async {
+    final repository = _FakeAuthRepository(user: {..._user});
+    final container = containerWith(repository);
+
+    container.read(authStateProvider.notifier);
+    await Future<void>.delayed(Duration.zero);
+
+    await container.read(authStateProvider.notifier).signOut();
+
+    expect(repository.loggedOut, isTrue);
+    expect(container.read(authStateProvider).value, isNull);
+  });
+}
