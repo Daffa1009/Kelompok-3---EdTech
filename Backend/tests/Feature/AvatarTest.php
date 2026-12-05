@@ -1,0 +1,220 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Storage;
+use Tests\TestCase;
+
+class AvatarTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        Storage::fake('local');
+        Storage::fake('public');
+        Cache::flush();
+    }
+
+    public function test_unggah_avatar_valid_menyimpan_di_disk_privat_dan_mengembalikan_url(): void
+    {
+        Carbon::setTestNow('2026-12-10 12:00:00');
+
+        try {
+            $user = User::factory()->create();
+            $file = UploadedFile::fake()->image('profil.jpg', 200, 200);
+
+            $response = $this->actingAs($user, 'sanctum')
+                ->postJson('http://192.168.1.7:8000/api/me/avatar', [
+                    'avatar' => $file,
+                ]);
+
+            $response->assertOk();
+
+            $user->refresh();
+            $expectedUrl = "http://192.168.1.7:8000/api/avatars/{$user->id}?v={$user->updated_at->timestamp}";
+
+            $response->assertJsonPath('data.avatar_url', $expectedUrl);
+            $this->assertNotNull($user->avatar_path);
+            $this->assertStringStartsWith('avatars/', $user->avatar_path);
+            Storage::disk('local')->assertExists($user->avatar_path);
+            Storage::disk('public')->assertMissing($user->avatar_path);
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
+    public function test_unggah_ditolak_jika_bukan_gambar_atau_svg(): void
+    {
+        $user = User::factory()->create();
+
+        $textFile = UploadedFile::fake()->create('dokumen.pdf', 50, 'application/pdf');
+        $svgFile = UploadedFile::fake()->createWithContent(
+            'gambar.svg',
+            '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"></svg>',
+        );
+
+        $this->actingAs($user, 'sanctum')
+            ->postJson('/api/me/avatar', ['avatar' => $textFile])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('avatar');
+
+        $this->actingAs($user, 'sanctum')
+            ->postJson('/api/me/avatar', ['avatar' => $svgFile])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('avatar');
+
+        $this->assertNull($user->fresh()->avatar_path);
+    }
+
+    public function test_unggah_ditolak_jika_terlalu_besar_atau_dimensi_kurang(): void
+    {
+        $user = User::factory()->create();
+
+        $tooBig = UploadedFile::fake()->create('besar.jpg', 2049, 'image/jpeg');
+        $tooSmall = UploadedFile::fake()->image('kecil.png', 99, 99);
+
+        $this->actingAs($user, 'sanctum')
+            ->postJson('/api/me/avatar', ['avatar' => $tooBig])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('avatar');
+
+        $this->actingAs($user, 'sanctum')
+            ->postJson('/api/me/avatar', ['avatar' => $tooSmall])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('avatar');
+
+        $this->assertNull($user->fresh()->avatar_path);
+    }
+
+    public function test_ganti_foto_menghapus_file_lama(): void
+    {
+        $user = User::factory()->create();
+
+        $this->actingAs($user, 'sanctum')
+            ->postJson('/api/me/avatar', [
+                'avatar' => UploadedFile::fake()->image('pertama.png', 150, 150),
+            ])
+            ->assertOk();
+
+        $firstPath = $user->fresh()->avatar_path;
+        Storage::disk('local')->assertExists($firstPath);
+
+        $this->actingAs($user, 'sanctum')
+            ->postJson('/api/me/avatar', [
+                'avatar' => UploadedFile::fake()->image('kedua.jpg', 150, 150),
+            ])
+            ->assertOk();
+
+        $secondPath = $user->fresh()->avatar_path;
+        $this->assertNotSame($firstPath, $secondPath);
+        Storage::disk('local')->assertMissing($firstPath);
+        Storage::disk('local')->assertExists($secondPath);
+    }
+
+    public function test_hapus_foto_menghapus_file_dan_mengosongkan_avatar(): void
+    {
+        $user = User::factory()->create();
+
+        $this->actingAs($user, 'sanctum')
+            ->postJson('/api/me/avatar', [
+                'avatar' => UploadedFile::fake()->image('profil.jpg', 150, 150),
+            ])
+            ->assertOk();
+
+        $path = $user->fresh()->avatar_path;
+        Storage::disk('local')->assertExists($path);
+
+        $this->actingAs($user, 'sanctum')
+            ->deleteJson('/api/me/avatar')
+            ->assertOk()
+            ->assertJsonPath('data.avatar_path', null)
+            ->assertJsonPath('data.avatar_url', null);
+
+        $this->assertNull($user->fresh()->avatar_path);
+        Storage::disk('local')->assertMissing($path);
+    }
+
+    public function test_endpoint_publik_mengembalikan_foto_dengan_header_cache_dan_cors(): void
+    {
+        $user = User::factory()->create();
+
+        $this->actingAs($user, 'sanctum')
+            ->postJson('/api/me/avatar', [
+                'avatar' => UploadedFile::fake()->image('profil.png', 150, 150),
+            ])
+            ->assertOk();
+
+        $this->app['auth']->forgetGuards();
+
+        $response = $this->withHeaders(['Origin' => 'http://localhost:5000'])
+            ->get("/api/avatars/{$user->id}");
+
+        $response->assertOk()
+            ->assertHeader('Content-Type', 'image/png')
+            ->assertHeader('Access-Control-Allow-Origin', 'http://localhost:5000');
+
+        $cacheControl = (string) $response->headers->get('Cache-Control');
+        $this->assertStringContainsString('public', $cacheControl);
+    }
+
+    public function test_user_lain_tidak_bisa_mengubah_atau_menghapus_foto_orang_lain(): void
+    {
+        $owner = User::factory()->create();
+        $other = User::factory()->create();
+
+        $this->actingAs($owner, 'sanctum')
+            ->postJson('/api/me/avatar', [
+                'avatar' => UploadedFile::fake()->image('owner.jpg', 150, 150),
+            ])
+            ->assertOk();
+
+        $ownerPath = $owner->fresh()->avatar_path;
+
+        $this->actingAs($other, 'sanctum')
+            ->postJson('/api/me/avatar', [
+                'avatar' => UploadedFile::fake()->image('other.jpg', 150, 150),
+            ])
+            ->assertOk();
+
+        $this->actingAs($other, 'sanctum')
+            ->deleteJson('/api/me/avatar')
+            ->assertOk();
+
+        $this->assertSame($ownerPath, $owner->fresh()->avatar_path);
+        Storage::disk('local')->assertExists($ownerPath);
+
+        $this->app['auth']->forgetGuards();
+
+        $this->postJson('/api/me/avatar', [
+            'avatar' => UploadedFile::fake()->image('anon.jpg', 150, 150),
+        ])->assertUnauthorized();
+    }
+
+    public function test_rate_limit_unggah_avatar_10_per_menit(): void
+    {
+        $user = User::factory()->create();
+
+        for ($i = 0; $i < 10; $i++) {
+            $this->actingAs($user, 'sanctum')
+                ->postJson('/api/me/avatar', [
+                    'avatar' => UploadedFile::fake()->image("avatar{$i}.jpg", 120, 120),
+                ])
+                ->assertOk();
+        }
+
+        $this->actingAs($user, 'sanctum')
+            ->postJson('/api/me/avatar', [
+                'avatar' => UploadedFile::fake()->image('avatar11.jpg', 120, 120),
+            ])
+            ->assertTooManyRequests()
+            ->assertJsonPath('code', 'too_many_requests');
+    }
+}

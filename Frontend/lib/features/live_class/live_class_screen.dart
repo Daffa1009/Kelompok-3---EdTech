@@ -1,4 +1,4 @@
-import 'dart:convert';
+import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -14,9 +14,9 @@ import '../../core/theme/neo_box.dart';
 import 'data/live_class_repository.dart';
 
 const int _maxChatLength = 200;
-const int _maxChatBytes = 800;
-const int _maxStreamBytes = 1024;
-const Duration _chatCooldown = Duration(milliseconds: 300);
+const Duration _chatPollInterval = Duration(seconds: 3);
+
+enum _ChatStatus { sent, pending, failed }
 
 class LiveClassScreen extends ConsumerStatefulWidget {
   final String sessionId;
@@ -45,8 +45,6 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
   bool _isTutor = false;
   bool _localSpeaking = false;
 
-  int? _dataStreamId;
-  bool _creatingDataStream = false;
   bool _handRaised = false;
   bool _handBusy = false;
   final ValueNotifier<Set<int>> _raisedHands = ValueNotifier<Set<int>>(
@@ -54,7 +52,13 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
   );
   final ValueNotifier<List<_ChatMessage>> _chatMessages =
       ValueNotifier<List<_ChatMessage>>(const []);
-  DateTime? _lastChatSentAt;
+
+  Timer? _chatPollTimer;
+  int _chatPollFailures = 0;
+  int _lastEventId = 0;
+  int _nextLocalChatId = -1;
+  bool _chatOpen = false;
+  int _unreadChat = 0;
 
   @override
   void initState() {
@@ -133,7 +137,6 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
               }
               _agoraError = null;
             });
-            _createDataStream();
           },
           onError: (ErrorCodeType err, String msg) {
             debugPrint('[Agora][onError] code=$err ($msg)');
@@ -186,7 +189,6 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
                 if (_disposed || !mounted) return;
                 setState(() {
                   _remoteUsers.remove(remoteUid);
-                  _setRaisedHand(remoteUid, false);
                 });
               },
           onRemoteVideoStateChanged:
@@ -244,32 +246,6 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
                 if (_disposed || !mounted) return;
                 _handleAudioVolume(speakers);
               },
-          onStreamMessage:
-              (
-                RtcConnection connection,
-                int remoteUid,
-                int streamId,
-                Uint8List data,
-                int length,
-                int sentTs,
-              ) {
-                if (_disposed || !mounted) return;
-                _handleStreamMessage(remoteUid, data, length);
-              },
-          onStreamMessageError:
-              (
-                RtcConnection connection,
-                int remoteUid,
-                int streamId,
-                ErrorCodeType code,
-                int missed,
-                int cached,
-              ) {
-                debugPrint(
-                  '[Agora][onStreamMessageError] uid=$remoteUid '
-                  'code=$code missed=$missed cached=$cached',
-                );
-              },
           onTokenPrivilegeWillExpire: (RtcConnection connection, String token) {
             debugPrint(
               '[Agora][onTokenPrivilegeWillExpire] '
@@ -316,6 +292,7 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
       setState(() {
         _initializing = false;
       });
+      _startChatPolling();
     } on ApiException catch (error) {
       debugPrint('[Agora] gagal menyiapkan kelas: $error');
       if (_disposed || !mounted) return;
@@ -337,6 +314,7 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
   @override
   void dispose() {
     _disposed = true;
+    _chatPollTimer?.cancel();
     _disposeAgora();
     _raisedHands.dispose();
     _chatMessages.dispose();
@@ -375,13 +353,15 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
       _localSpeaking = false;
       _muted = false;
       _camOff = false;
-      _dataStreamId = null;
-      _creatingDataStream = false;
       _handRaised = false;
       _handBusy = false;
       _raisedHands.value = const {};
       _chatMessages.value = const [];
-      _lastChatSentAt = null;
+      _chatPollTimer?.cancel();
+      _chatPollFailures = 0;
+      _lastEventId = 0;
+      _unreadChat = 0;
+      _chatOpen = false;
     });
 
     await _initAgora();
@@ -480,64 +460,117 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
     }
   }
 
-  Future<void> _createDataStream() async {
-    if (_dataStreamId != null || _creatingDataStream || _disposed) return;
+  void _startChatPolling() {
+    _chatPollTimer?.cancel();
+    _chatPollFailures = 0;
+    _scheduleChatPoll(Duration.zero);
+  }
 
-    _creatingDataStream = true;
+  void _scheduleChatPoll(Duration delay) {
+    _chatPollTimer?.cancel();
+
+    if (_disposed || !mounted) return;
+
+    _chatPollTimer = Timer(delay, _pollChat);
+  }
+
+  Future<void> _pollChat() async {
+    if (_disposed || !mounted) return;
 
     try {
-      final streamId = await _engine.createDataStream(
-        const DataStreamConfig(syncWithAudio: false, ordered: true),
-      );
+      final snapshot = await ref
+          .read(liveClassRepositoryProvider)
+          .messages(widget.sessionId, afterId: _lastEventId);
 
       if (_disposed || !mounted) return;
 
-      if (streamId > 0) {
-        setState(() {
-          _dataStreamId = streamId;
-        });
-      } else {
-        debugPrint('[Agora] createDataStream mengembalikan $streamId');
-      }
+      _applySnapshot(snapshot);
+      _chatPollFailures = 0;
+      _scheduleChatPoll(_chatPollInterval);
     } catch (error) {
-      debugPrint('[Agora] gagal membuat data stream: $error');
-    } finally {
-      _creatingDataStream = false;
+      if (_disposed || !mounted) return;
+      debugPrint('[LiveClass] polling chat gagal: $error');
+
+      _chatPollFailures++;
+      final step = (_chatPollFailures - 1).clamp(0, 4).toInt();
+      final seconds = (3 * (1 << step)).clamp(3, 30).toInt();
+      _scheduleChatPoll(Duration(seconds: seconds));
     }
   }
 
-  Future<String?> _sendStreamPayload(Map<String, dynamic> payload) async {
-    var streamId = _dataStreamId;
+  void _applySnapshot(LiveClassSnapshot snapshot) {
+    final current = _chatMessages.value;
+    final next = <_ChatMessage>[...current];
+    final knownIds = current
+        .where((message) => message.id != null)
+        .map((message) => message.id!)
+        .toSet();
 
-    if (streamId == null) {
-      await _createDataStream();
-      streamId = _dataStreamId;
-    }
+    var added = 0;
+    var unreadAdded = 0;
 
-    if (streamId == null) {
-      return 'Fitur interaksi belum siap. Coba lagi sebentar.';
-    }
+    for (final message in snapshot.messages) {
+      if (!knownIds.add(message.id)) continue;
 
-    if (_disposed || !_engineReady) {
-      return 'Kelas belum terhubung.';
-    }
+      if (message.userId == _localUid) {
+        final pendingIndex = next.indexWhere(
+          (local) =>
+              local.status == _ChatStatus.pending &&
+              local.senderUid == message.userId &&
+              local.text == message.body,
+        );
 
-    final bytes = utf8.encode(jsonEncode(payload));
+        if (pendingIndex != -1) {
+          next.removeAt(pendingIndex);
+        }
+      }
 
-    if (bytes.length > _maxStreamBytes) {
-      return 'Pesan terlalu besar.';
-    }
-
-    try {
-      await _engine.sendStreamMessage(
-        streamId: streamId,
-        data: Uint8List.fromList(bytes),
-        length: bytes.length,
+      next.add(
+        _ChatMessage(
+          id: message.id,
+          localId: message.id,
+          senderUid: message.userId,
+          senderName: message.userId == _localUid ? 'Kamu' : message.name,
+          text: message.body,
+          sentAt: message.createdAt.toLocal(),
+        ),
       );
-      return null;
-    } catch (error) {
-      debugPrint('[Agora] gagal mengirim data stream: $error');
-      return 'Pesan gagal dikirim. Coba lagi.';
+
+      added++;
+      if (!_chatOpen && message.userId != _localUid) {
+        unreadAdded++;
+      }
+    }
+
+    final nextHands = Set<int>.from(snapshot.raisedHands);
+    if (_handBusy && _localUid != null) {
+      if (_handRaised) {
+        nextHands.add(_localUid!);
+      } else {
+        nextHands.remove(_localUid);
+      }
+    }
+
+    final handsChanged = !setEquals(_raisedHands.value, nextHands);
+    final ownRaised = _handBusy ? _handRaised : nextHands.contains(_localUid);
+
+    if (handsChanged) {
+      _raisedHands.value = nextHands;
+    }
+
+    if (added > 0) {
+      _chatMessages.value = next;
+    }
+
+    if (snapshot.latestId > _lastEventId) {
+      _lastEventId = snapshot.latestId;
+    }
+
+    if (unreadAdded > 0 || ownRaised != _handRaised || handsChanged) {
+      setState(() {
+        _unreadChat += unreadAdded;
+        _handRaised = ownRaised;
+      });
     }
   }
 
@@ -552,42 +585,95 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
       return 'Pesan maksimal $_maxChatLength karakter.';
     }
 
-    if (utf8.encode(text).length > _maxChatBytes) {
-      return 'Pesan terlalu panjang.';
-    }
-
-    final now = DateTime.now();
-    final lastSentAt = _lastChatSentAt;
-
-    if (lastSentAt != null && now.difference(lastSentAt) < _chatCooldown) {
-      return 'Tunggu sebentar sebelum mengirim lagi.';
-    }
-
     final localUid = _localUid;
+
     if (localUid == null) {
       return 'Kamu belum terhubung.';
     }
 
-    final error = await _sendStreamPayload({
-      'v': 1,
-      'type': 'chat',
-      'text': text,
-    });
+    final localId = _nextLocalChatId--;
 
-    if (error != null) return error;
-    if (_disposed || !mounted) return null;
-
-    _lastChatSentAt = now;
-    _addChatMessage(
+    _chatMessages.value = [
+      ..._chatMessages.value,
       _ChatMessage(
+        localId: localId,
         senderUid: localUid,
-        senderName: _displayNameFor(localUid),
+        senderName: 'Kamu',
         text: text,
-        sentAt: now,
+        sentAt: DateTime.now(),
+        status: _ChatStatus.pending,
       ),
-    );
+    ];
+
+    unawaited(_deliverChat(localId, text));
 
     return null;
+  }
+
+  Future<void> _deliverChat(int localId, String text) async {
+    try {
+      final sent = await ref
+          .read(liveClassRepositoryProvider)
+          .sendMessage(widget.sessionId, text);
+
+      if (_disposed || !mounted) return;
+
+      _applySent(localId, sent);
+    } catch (error) {
+      debugPrint('[LiveClass] gagal mengirim chat: $error');
+
+      if (_disposed || !mounted) return;
+
+      _updateChat(
+        localId,
+        (message) => message.copyWith(status: _ChatStatus.failed),
+      );
+    }
+  }
+
+  void _applySent(int localId, LiveChatMessage sent) {
+    final list = <_ChatMessage>[..._chatMessages.value];
+    final index = list.indexWhere((message) => message.localId == localId);
+
+    if (index == -1) return;
+
+    if (list.any((message) => message.id == sent.id)) {
+      list.removeAt(index);
+    } else {
+      list[index] = _ChatMessage(
+        id: sent.id,
+        localId: localId,
+        senderUid: sent.userId,
+        senderName: 'Kamu',
+        text: sent.body,
+        sentAt: sent.createdAt.toLocal(),
+      );
+    }
+
+    _chatMessages.value = list;
+  }
+
+  void _updateChat(
+    int localId,
+    _ChatMessage Function(_ChatMessage message) update,
+  ) {
+    final list = <_ChatMessage>[..._chatMessages.value];
+    final index = list.indexWhere((message) => message.localId == localId);
+
+    if (index == -1) return;
+
+    list[index] = update(list[index]);
+    _chatMessages.value = list;
+  }
+
+  void _retryChat(_ChatMessage message) {
+    if (message.status != _ChatStatus.failed) return;
+
+    _updateChat(
+      message.localId,
+      (local) => local.copyWith(status: _ChatStatus.pending),
+    );
+    unawaited(_deliverChat(message.localId, message.text));
   }
 
   Future<void> _onToggleHand() async {
@@ -595,82 +681,37 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
     if (localUid == null || _handBusy) return;
 
     final next = !_handRaised;
-    _handBusy = true;
-
-    final error = await _sendStreamPayload({
-      'v': 1,
-      'type': 'hand',
-      'raised': next,
-    });
-
-    if (_disposed || !mounted) return;
-
-    _handBusy = false;
-
-    if (error != null) {
-      _showSnack(error);
-      return;
-    }
 
     setState(() {
+      _handBusy = true;
       _handRaised = next;
       _setRaisedHand(localUid, next);
     });
-  }
-
-  void _handleStreamMessage(int remoteUid, Uint8List data, int length) {
-    if (length <= 0 || length > _maxStreamBytes) return;
 
     try {
-      final bytes = length == data.length ? data : data.sublist(0, length);
-      final decoded = jsonDecode(utf8.decode(bytes, allowMalformed: true));
+      final result = await ref
+          .read(liveClassRepositoryProvider)
+          .setHand(widget.sessionId, next);
 
-      if (decoded is! Map) return;
+      if (_disposed || !mounted) return;
 
-      final type = decoded['type'];
-
-      if (type == 'hand') {
-        final raised = decoded['raised'];
-        if (raised is! bool) return;
-
-        setState(() {
-          _setRaisedHand(remoteUid, raised);
-        });
-        return;
-      }
-
-      if (type == 'chat') {
-        final text = decoded['text'];
-        if (text is! String) return;
-
-        final trimmed = text.trim();
-
-        if (trimmed.isEmpty || trimmed.length > _maxChatLength) return;
-        if (utf8.encode(trimmed).length > _maxChatBytes) return;
-        if (remoteUid == _localUid) return;
-
-        _addChatMessage(
-          _ChatMessage(
-            senderUid: remoteUid,
-            senderName: _displayNameFor(remoteUid),
-            text: trimmed,
-            sentAt: DateTime.now(),
-          ),
-        );
-      }
+      setState(() {
+        _handBusy = false;
+        _handRaised = result.raised;
+        _raisedHands.value = result.raisedHands;
+      });
     } catch (error) {
-      debugPrint('[Agora] data stream tidak valid: $error');
+      debugPrint('[LiveClass] gagal mengubah status tangan: $error');
+
+      if (_disposed || !mounted) return;
+
+      setState(() {
+        _handBusy = false;
+        _handRaised = !next;
+        _setRaisedHand(localUid, !next);
+      });
+      _showSnack('Gagal mengubah status tangan. Coba lagi.');
     }
-  }
-
-  void _addChatMessage(_ChatMessage message) {
-    final next = <_ChatMessage>[..._chatMessages.value, message];
-
-    if (next.length > 200) {
-      next.removeRange(0, next.length - 200);
-    }
-
-    _chatMessages.value = next;
   }
 
   void _setRaisedHand(int uid, bool raised) {
@@ -683,7 +724,7 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
       next.remove(uid);
     }
 
-    if (next.length != current.length) {
+    if (!setEquals(next, current)) {
       _raisedHands.value = next;
     }
   }
@@ -718,8 +759,13 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
       );
   }
 
-  void _openChat() {
-    showModalBottomSheet<void>(
+  Future<void> _openChat() async {
+    setState(() {
+      _chatOpen = true;
+      _unreadChat = 0;
+    });
+
+    await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -728,9 +774,17 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
           messages: _chatMessages,
           localUid: _localUid,
           onSend: _sendChat,
+          onRetry: _retryChat,
         );
       },
     );
+
+    if (!mounted) return;
+
+    setState(() {
+      _chatOpen = false;
+    });
+    _scheduleChatPoll(Duration.zero);
   }
 
   bool get _tutorJoined {
@@ -1407,6 +1461,7 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
                 label: 'Chat',
                 color: AppColors.white,
                 size: size,
+                badgeCount: _chatOpen ? 0 : _unreadChat,
                 onTap: _openChat,
               ),
               _ControlButton(
@@ -1687,6 +1742,7 @@ class _ControlButton extends StatelessWidget {
   final Color iconColor;
   final VoidCallback onTap;
   final double size;
+  final int badgeCount;
 
   const _ControlButton({
     required this.icon,
@@ -1695,37 +1751,65 @@ class _ControlButton extends StatelessWidget {
     this.iconColor = AppColors.black,
     required this.onTap,
     this.size = 52,
+    this.badgeCount = 0,
   });
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        width: size,
-        height: size,
-        decoration: BoxDecoration(
-          color: color,
-          shape: BoxShape.circle,
-          border: Border.all(color: AppColors.black, width: 3),
-          boxShadow: const [
-            BoxShadow(color: AppColors.black, offset: Offset(4, 4)),
-          ],
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        GestureDetector(
+          onTap: onTap,
+          child: Container(
+            width: size,
+            height: size,
+            decoration: BoxDecoration(
+              color: color,
+              shape: BoxShape.circle,
+              border: Border.all(color: AppColors.black, width: 3),
+              boxShadow: const [
+                BoxShadow(color: AppColors.black, offset: Offset(4, 4)),
+              ],
+            ),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(icon, color: iconColor, size: size * 0.38),
+                Text(
+                  label,
+                  style: AppText.labelSm.copyWith(
+                    color: iconColor,
+                    fontSize: (size * 0.15).clamp(7.0, 8.5).toDouble(),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(icon, color: iconColor, size: size * 0.38),
-            Text(
-              label,
-              style: AppText.labelSm.copyWith(
-                color: iconColor,
-                fontSize: (size * 0.15).clamp(7.0, 8.5).toDouble(),
+        if (badgeCount > 0)
+          Positioned(
+            top: -6,
+            right: -6,
+            child: Container(
+              constraints: const BoxConstraints(minWidth: 20, minHeight: 20),
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              decoration: BoxDecoration(
+                color: AppColors.alert,
+                border: Border.all(color: AppColors.black, width: 2),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              alignment: Alignment.center,
+              child: Text(
+                badgeCount > 99 ? '99+' : '$badgeCount',
+                style: AppText.labelSm.copyWith(
+                  color: AppColors.white,
+                  fontSize: 9,
+                ),
               ),
             ),
-          ],
-        ),
-      ),
+          ),
+      ],
     );
   }
 }
@@ -1744,28 +1828,48 @@ String _initials(String name) {
 }
 
 class _ChatMessage {
+  final int? id;
+  final int localId;
   final int senderUid;
   final String senderName;
   final String text;
   final DateTime sentAt;
+  final _ChatStatus status;
 
   const _ChatMessage({
+    this.id,
+    required this.localId,
     required this.senderUid,
     required this.senderName,
     required this.text,
     required this.sentAt,
+    this.status = _ChatStatus.sent,
   });
+
+  _ChatMessage copyWith({_ChatStatus? status}) {
+    return _ChatMessage(
+      id: id,
+      localId: localId,
+      senderUid: senderUid,
+      senderName: senderName,
+      text: text,
+      sentAt: sentAt,
+      status: status ?? this.status,
+    );
+  }
 }
 
 class _ChatSheet extends StatefulWidget {
   final ValueNotifier<List<_ChatMessage>> messages;
   final int? localUid;
   final Future<String?> Function(String text) onSend;
+  final void Function(_ChatMessage message) onRetry;
 
   const _ChatSheet({
     required this.messages,
     required this.localUid,
     required this.onSend,
+    required this.onRetry,
   });
 
   @override
@@ -1966,38 +2070,55 @@ class _ChatSheetState extends State<_ChatSheet> {
 
   Widget _buildMessage(_ChatMessage message) {
     final isSelf = message.senderUid == widget.localUid;
+    final failed = message.status == _ChatStatus.failed;
+    final pending = message.status == _ChatStatus.pending;
 
-    return Align(
-      alignment: isSelf ? Alignment.centerRight : Alignment.centerLeft,
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 8),
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-        constraints: const BoxConstraints(maxWidth: 260),
-        decoration: BoxDecoration(
-          color: isSelf ? AppColors.secondary : AppColors.white,
-          border: Border.all(color: AppColors.black, width: 2),
-          borderRadius: BorderRadius.circular(4),
-          boxShadow: const [
-            BoxShadow(color: AppColors.black, offset: Offset(4, 4)),
-          ],
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              isSelf ? 'Kamu' : message.senderName,
-              style: AppText.labelSm,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+    return GestureDetector(
+      onTap: failed ? () => widget.onRetry(message) : null,
+      child: Align(
+        alignment: isSelf ? Alignment.centerRight : Alignment.centerLeft,
+        child: Opacity(
+          opacity: pending ? 0.65 : 1,
+          child: Container(
+            margin: const EdgeInsets.only(bottom: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+            constraints: const BoxConstraints(maxWidth: 260),
+            decoration: BoxDecoration(
+              color: isSelf ? AppColors.secondary : AppColors.white,
+              border: Border.all(
+                color: failed ? AppColors.alert : AppColors.black,
+                width: 2,
+              ),
+              borderRadius: BorderRadius.circular(4),
+              boxShadow: const [
+                BoxShadow(color: AppColors.black, offset: Offset(4, 4)),
+              ],
             ),
-            const SizedBox(height: 4),
-            Text(message.text, style: AppText.bodyMd),
-            const SizedBox(height: 4),
-            Text(
-              _formatTime(message.sentAt),
-              style: AppText.bodySm.copyWith(color: Colors.black54),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  isSelf ? 'Kamu' : message.senderName,
+                  style: AppText.labelSm,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                const SizedBox(height: 4),
+                Text(message.text, style: AppText.bodyMd),
+                const SizedBox(height: 4),
+                Text(
+                  pending
+                      ? 'Mengirim...'
+                      : failed
+                      ? 'Gagal dikirim. Ketuk untuk coba lagi.'
+                      : _formatTime(message.sentAt),
+                  style: AppText.bodySm.copyWith(
+                    color: failed ? AppColors.alert : Colors.black54,
+                  ),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );

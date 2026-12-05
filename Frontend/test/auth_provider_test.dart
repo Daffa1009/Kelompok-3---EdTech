@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -50,6 +52,24 @@ class _FakeAuthRepository implements AuthRepository {
       'name': ?name,
       'bio': ?bio,
       'is_tutor': ?isTutor,
+    };
+    return user!;
+  }
+
+  @override
+  Future<Map<String, dynamic>> uploadAvatar(Uint8List jpegBytes) async {
+    user = {
+      ...user!,
+      'avatar_url': 'http://localhost:8000/api/avatars/1?v=123',
+    };
+    return user!;
+  }
+
+  @override
+  Future<Map<String, dynamic>> deleteAvatar() async {
+    user = {
+      ...user!,
+      'avatar_url': null,
     };
     return user!;
   }
@@ -123,5 +143,24 @@ void main() {
 
     expect(repository.loggedOut, isTrue);
     expect(container.read(authStateProvider).value, isNull);
+  });
+
+  test('uploadAvatar dan deleteAvatar memperbarui avatar_url state', () async {
+    final repository = _FakeAuthRepository(user: {..._user});
+    final container = containerWith(repository);
+
+    container.read(authStateProvider.notifier);
+    await Future<void>.delayed(Duration.zero);
+
+    await container
+        .read(authStateProvider.notifier)
+        .uploadAvatar(Uint8List.fromList([1, 2, 3]));
+    expect(
+      container.read(authStateProvider).value?['avatar_url'],
+      'http://localhost:8000/api/avatars/1?v=123',
+    );
+
+    await container.read(authStateProvider.notifier).deleteAvatar();
+    expect(container.read(authStateProvider).value?['avatar_url'], isNull);
   });
 }

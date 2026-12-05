@@ -1,3 +1,6 @@
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/network/api_client.dart';
@@ -90,6 +93,23 @@ class AuthRepository {
       'bio': ?bio,
       'is_tutor': ?isTutor,
     });
+    return _userFrom(data);
+  }
+
+  Future<Map<String, dynamic>> uploadAvatar(Uint8List jpegBytes) async {
+    final formData = FormData.fromMap({
+      'avatar': MultipartFile.fromBytes(
+        jpegBytes,
+        filename: 'avatar.jpg',
+        contentType: DioMediaType('image', 'jpeg'),
+      ),
+    });
+    final data = await _client.postMultipart('/me/avatar', formData);
+    return _userFrom(data);
+  }
+
+  Future<Map<String, dynamic>> deleteAvatar() async {
+    final data = await _client.delete('/me/avatar');
     return _userFrom(data);
   }
 

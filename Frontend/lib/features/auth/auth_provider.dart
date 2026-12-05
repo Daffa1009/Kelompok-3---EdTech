@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'data/auth_repository.dart';
@@ -60,6 +62,18 @@ class AuthNotifier extends Notifier<AsyncValue<Map<String, dynamic>?>> {
     final user = await ref
         .read(authRepositoryProvider)
         .updateProfile(isTutor: value);
+    state = AsyncData(user);
+  }
+
+  Future<void> uploadAvatar(Uint8List jpegBytes) async {
+    final user = await ref
+        .read(authRepositoryProvider)
+        .uploadAvatar(jpegBytes);
+    state = AsyncData(user);
+  }
+
+  Future<void> deleteAvatar() async {
+    final user = await ref.read(authRepositoryProvider).deleteAvatar();
     state = AsyncData(user);
   }
 }

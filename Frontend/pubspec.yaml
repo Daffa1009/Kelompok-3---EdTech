@@ -45,6 +45,9 @@ dependencies:
   url_launcher: ^6.3.3
   web: ^1.1.2
   webview_flutter: ^4.14.1
+  image_picker: ^1.2.4
+  crop_your_image: ^2.0.1
+  image: ^4.13.1
 
 dev_dependencies:
   flutter_test:

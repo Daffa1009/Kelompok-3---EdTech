@@ -34,9 +34,11 @@
 		<string>shopeepayid</string>
 	</array>
 	<key>NSCameraUsageDescription</key>
-	<string>Kamera dipakai untuk video kelas live.</string>
+	<string>Kamera dipakai untuk foto profil dan video kelas live.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Mikrofon dipakai untuk suara kelas live.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Galeri foto dipakai untuk memilih foto profil.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

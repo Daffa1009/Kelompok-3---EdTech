@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -37,14 +38,13 @@ class AjarinApp extends ConsumerWidget {
       builder: (context, child) => Stack(
         children: [
           child ?? const SizedBox.shrink(),
-          const Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            child: SafeArea(
-              child: Center(child: ApiStatusBadge()),
+          if (kDebugMode)
+            const Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: SafeArea(child: Center(child: ApiStatusBadge())),
             ),
-          ),
         ],
       ),
     );
