@@ -7,6 +7,7 @@ import '../../core/network/api_exception.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text_styles.dart';
 import '../../core/theme/neo_box.dart';
+import '../../core/widgets/user_avatar.dart';
 import 'session_detail_provider.dart';
 import '../payment/enrollment_controller.dart';
 
@@ -227,24 +228,11 @@ class SessionDetailScreen extends ConsumerWidget {
                       shadowOffset: 4,
                       child: Row(
                         children: [
-                          Container(
-                            width: 60,
-                            height: 60,
-                            decoration: BoxDecoration(
-                              color: AppColors.secondary,
-                              border: Border.all(
-                                color: AppColors.black,
-                                width: 3,
-                              ),
-                            ),
-                            child: Center(
-                              child: Text(
-                                tutorName.isNotEmpty ? tutorName[0] : '?',
-                                style: AppText.headlineXl.copyWith(
-                                  color: AppColors.white,
-                                ),
-                              ),
-                            ),
+                          UserAvatar(
+                            name: tutorName,
+                            avatarUrl: tutor['avatar_url'] as String?,
+                            size: 60,
+                            circle: false,
                           ),
                           const SizedBox(width: 16),
                           Expanded(

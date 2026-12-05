@@ -5,6 +5,7 @@ import '../../core/network/api_exception.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text_styles.dart';
 import '../../core/theme/neo_box.dart';
+import '../../core/widgets/user_avatar.dart';
 import 'public_sessions_provider.dart';
 
 import 'package:intl/intl.dart';
@@ -472,21 +473,11 @@ class _PublicSessionCard extends StatelessWidget {
               ),
               child: Row(
                 children: [
-                  Container(
-                    width: 44,
-                    height: 44,
-                    decoration: BoxDecoration(
-                      color: AppColors.secondary,
-                      border: Border.all(color: AppColors.black, width: 3),
-                    ),
-                    child: Center(
-                      child: Text(
-                        tutorName.isNotEmpty ? tutorName[0] : '?',
-                        style: AppText.headlineMd.copyWith(
-                          color: AppColors.white,
-                        ),
-                      ),
-                    ),
+                  UserAvatar(
+                    name: tutorName,
+                    avatarUrl: tutor['avatar_url'] as String?,
+                    size: 44,
+                    circle: false,
                   ),
                   const SizedBox(width: 12),
                   Expanded(

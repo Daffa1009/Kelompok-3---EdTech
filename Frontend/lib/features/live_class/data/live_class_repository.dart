@@ -11,8 +11,13 @@ final liveClassRepositoryProvider = Provider<LiveClassRepository>(
 class LiveParticipant {
   final int id;
   final String name;
+  final String? avatarUrl;
 
-  const LiveParticipant({required this.id, required this.name});
+  const LiveParticipant({
+    required this.id,
+    required this.name,
+    this.avatarUrl,
+  });
 }
 
 /// Kredensial Agora dari `POST /class-sessions/{id}/video-token`.
@@ -46,6 +51,7 @@ class LiveChatMessage {
   final int id;
   final int userId;
   final String name;
+  final String? avatarUrl;
   final String body;
   final DateTime createdAt;
 
@@ -53,6 +59,7 @@ class LiveChatMessage {
     required this.id,
     required this.userId,
     required this.name,
+    this.avatarUrl,
     required this.body,
     required this.createdAt,
   });
@@ -179,6 +186,7 @@ class LiveClassRepository {
       final id = map['id'];
       final userId = map['user_id'];
       final name = map['name'];
+      final avatarUrl = map['avatar_url'];
       final body = map['body'];
       final createdAt = DateTime.tryParse(map['created_at']?.toString() ?? '');
 
@@ -191,6 +199,9 @@ class LiveClassRepository {
           id: id.toInt(),
           userId: userId.toInt(),
           name: name,
+          avatarUrl: avatarUrl is String && avatarUrl.trim().isNotEmpty
+              ? avatarUrl.trim()
+              : null,
           body: body,
           createdAt: createdAt,
         );
@@ -265,9 +276,16 @@ class LiveClassRepository {
       final map = Map<String, dynamic>.from(value);
       final id = map['id'];
       final name = map['name'];
+      final avatarUrl = map['avatar_url'];
 
       if (id is num && name is String && name.trim().isNotEmpty) {
-        return LiveParticipant(id: id.toInt(), name: name.trim());
+        return LiveParticipant(
+          id: id.toInt(),
+          name: name.trim(),
+          avatarUrl: avatarUrl is String && avatarUrl.trim().isNotEmpty
+              ? avatarUrl.trim()
+              : null,
+        );
       }
     }
 

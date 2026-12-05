@@ -11,6 +11,7 @@ import '../../core/network/api_exception.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text_styles.dart';
 import '../../core/theme/neo_box.dart';
+import '../../core/widgets/user_avatar.dart';
 import 'data/live_class_repository.dart';
 
 const int _maxChatLength = 200;
@@ -531,6 +532,8 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
           localId: message.id,
           senderUid: message.userId,
           senderName: message.userId == _localUid ? 'Kamu' : message.name,
+          senderAvatarUrl:
+              message.avatarUrl ?? _avatarUrlFor(message.userId),
           text: message.body,
           sentAt: message.createdAt.toLocal(),
         ),
@@ -599,6 +602,7 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
         localId: localId,
         senderUid: localUid,
         senderName: 'Kamu',
+        senderAvatarUrl: _avatarUrlFor(localUid),
         text: text,
         sentAt: DateTime.now(),
         status: _ChatStatus.pending,
@@ -645,6 +649,7 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
         localId: localId,
         senderUid: sent.userId,
         senderName: 'Kamu',
+        senderAvatarUrl: sent.avatarUrl ?? _avatarUrlFor(sent.userId),
         text: sent.body,
         sentAt: sent.createdAt.toLocal(),
       );
@@ -727,6 +732,17 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
     if (!setEquals(next, current)) {
       _raisedHands.value = next;
     }
+  }
+
+  String? _avatarUrlFor(int uid) {
+    final tutor = _tutor;
+    if (tutor != null && tutor.id == uid) return tutor.avatarUrl;
+
+    for (final student in _students) {
+      if (student.id == uid) return student.avatarUrl;
+    }
+
+    return null;
   }
 
   String _displayNameFor(int uid) {
@@ -1126,7 +1142,13 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              _InitialAvatar(name: tutor.name, size: 72),
+              UserAvatar(
+                name: tutor.name,
+                avatarUrl: tutor.avatarUrl,
+                size: 72,
+                backgroundColor: AppColors.white,
+                textColor: AppColors.black,
+              ),
               const SizedBox(height: 16),
               Text(
                 text,
@@ -1268,7 +1290,7 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
                       fit: false,
                     )
                   else
-                    _buildTileAvatar(participant.name),
+                    _buildTileAvatar(participant),
                   Positioned(
                     top: 4,
                     right: 4,
@@ -1313,10 +1335,18 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
     );
   }
 
-  Widget _buildTileAvatar(String name) {
+  Widget _buildTileAvatar(LiveParticipant participant) {
     return Container(
       color: AppColors.secondary,
-      child: Center(child: _InitialAvatar(name: name, size: 40)),
+      child: Center(
+        child: UserAvatar(
+          name: participant.name,
+          avatarUrl: participant.avatarUrl,
+          size: 40,
+          backgroundColor: AppColors.white,
+          textColor: AppColors.black,
+        ),
+      ),
     );
   }
 
@@ -1361,7 +1391,13 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: Row(
         children: [
-          _InitialAvatar(name: participant.name, size: 28),
+          UserAvatar(
+            name: participant.name,
+            avatarUrl: participant.avatarUrl,
+            size: 28,
+            backgroundColor: AppColors.white,
+            textColor: AppColors.black,
+          ),
           const SizedBox(width: 8),
           Expanded(
             child: Column(
@@ -1710,31 +1746,6 @@ class _ParticipantState {
   });
 }
 
-class _InitialAvatar extends StatelessWidget {
-  final String name;
-  final double size;
-
-  const _InitialAvatar({required this.name, required this.size});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        color: AppColors.white,
-        shape: BoxShape.circle,
-        border: Border.all(color: AppColors.black, width: 3),
-      ),
-      alignment: Alignment.center,
-      child: Text(
-        _initials(name),
-        style: AppText.labelLg.copyWith(fontSize: size * 0.34),
-      ),
-    );
-  }
-}
-
 class _ControlButton extends StatelessWidget {
   final IconData icon;
   final String label;
@@ -1814,24 +1825,12 @@ class _ControlButton extends StatelessWidget {
   }
 }
 
-String _initials(String name) {
-  final parts = name
-      .trim()
-      .split(RegExp(r'\s+'))
-      .where((part) => part.isNotEmpty)
-      .toList(growable: false);
-
-  if (parts.isEmpty) return '?';
-  if (parts.length == 1) return parts.first.substring(0, 1).toUpperCase();
-
-  return (parts.first.substring(0, 1) + parts[1].substring(0, 1)).toUpperCase();
-}
-
 class _ChatMessage {
   final int? id;
   final int localId;
   final int senderUid;
   final String senderName;
+  final String? senderAvatarUrl;
   final String text;
   final DateTime sentAt;
   final _ChatStatus status;
@@ -1841,6 +1840,7 @@ class _ChatMessage {
     required this.localId,
     required this.senderUid,
     required this.senderName,
+    this.senderAvatarUrl,
     required this.text,
     required this.sentAt,
     this.status = _ChatStatus.sent,
@@ -1852,6 +1852,7 @@ class _ChatMessage {
       localId: localId,
       senderUid: senderUid,
       senderName: senderName,
+      senderAvatarUrl: senderAvatarUrl,
       text: text,
       sentAt: sentAt,
       status: status ?? this.status,
@@ -2073,52 +2074,71 @@ class _ChatSheetState extends State<_ChatSheet> {
     final failed = message.status == _ChatStatus.failed;
     final pending = message.status == _ChatStatus.pending;
 
+    final bubble = Flexible(
+      child: Opacity(
+        opacity: pending ? 0.65 : 1,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+          constraints: const BoxConstraints(maxWidth: 240),
+          decoration: BoxDecoration(
+            color: isSelf ? AppColors.secondary : AppColors.white,
+            border: Border.all(
+              color: failed ? AppColors.alert : AppColors.black,
+              width: 2,
+            ),
+            borderRadius: BorderRadius.circular(4),
+            boxShadow: const [
+              BoxShadow(color: AppColors.black, offset: Offset(4, 4)),
+            ],
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                isSelf ? 'Kamu' : message.senderName,
+                style: AppText.labelSm,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              const SizedBox(height: 4),
+              Text(message.text, style: AppText.bodyMd),
+              const SizedBox(height: 4),
+              Text(
+                pending
+                    ? 'Mengirim...'
+                    : failed
+                    ? 'Gagal dikirim. Ketuk untuk coba lagi.'
+                    : _formatTime(message.sentAt),
+                style: AppText.bodySm.copyWith(
+                  color: failed ? AppColors.alert : Colors.black54,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    final avatar = UserAvatar(
+      name: isSelf ? 'Kamu' : message.senderName,
+      avatarUrl: message.senderAvatarUrl,
+      size: 28,
+      borderWidth: 2,
+      backgroundColor: isSelf ? AppColors.primary : AppColors.secondary,
+    );
+
     return GestureDetector(
       onTap: failed ? () => widget.onRetry(message) : null,
-      child: Align(
-        alignment: isSelf ? Alignment.centerRight : Alignment.centerLeft,
-        child: Opacity(
-          opacity: pending ? 0.65 : 1,
-          child: Container(
-            margin: const EdgeInsets.only(bottom: 8),
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-            constraints: const BoxConstraints(maxWidth: 260),
-            decoration: BoxDecoration(
-              color: isSelf ? AppColors.secondary : AppColors.white,
-              border: Border.all(
-                color: failed ? AppColors.alert : AppColors.black,
-                width: 2,
-              ),
-              borderRadius: BorderRadius.circular(4),
-              boxShadow: const [
-                BoxShadow(color: AppColors.black, offset: Offset(4, 4)),
-              ],
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  isSelf ? 'Kamu' : message.senderName,
-                  style: AppText.labelSm,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                const SizedBox(height: 4),
-                Text(message.text, style: AppText.bodyMd),
-                const SizedBox(height: 4),
-                Text(
-                  pending
-                      ? 'Mengirim...'
-                      : failed
-                      ? 'Gagal dikirim. Ketuk untuk coba lagi.'
-                      : _formatTime(message.sentAt),
-                  style: AppText.bodySm.copyWith(
-                    color: failed ? AppColors.alert : Colors.black54,
-                  ),
-                ),
-              ],
-            ),
-          ),
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Row(
+          mainAxisAlignment: isSelf
+              ? MainAxisAlignment.end
+              : MainAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: isSelf
+              ? [bubble, const SizedBox(width: 8), avatar]
+              : [avatar, const SizedBox(width: 8), bubble],
         ),
       ),
     );

@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
+use Illuminate\Http\Request;
 use Illuminate\Notifications\Notifiable;
 use Laravel\Sanctum\HasApiTokens;
 
@@ -56,5 +57,22 @@ class User extends Authenticatable
     public function reviewsGiven(): HasMany
     {
         return $this->hasMany(Review::class, 'student_id');
+    }
+
+    /**
+     * URL avatar publik yang mengikuti host permintaan + cache-busting timestamp.
+     */
+    public function avatarUrlForRequest(?Request $request = null): ?string
+    {
+        if (! $this->avatar_path) {
+            return null;
+        }
+
+        $path = route('avatars.show', ['user' => $this->id], false);
+        $host = $request?->getSchemeAndHttpHost() ?? '';
+        $base = $host !== '' ? $host.$path : url($path);
+        $version = $this->updated_at?->timestamp ?? 0;
+
+        return $base.'?v='.$version;
     }
 }

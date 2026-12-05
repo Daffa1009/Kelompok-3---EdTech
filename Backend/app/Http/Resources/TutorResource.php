@@ -16,9 +16,7 @@ class TutorResource extends JsonResource
             'id' => $this->id,
             'name' => $this->name,
             'avatar_path' => $this->avatar_path,
-            'avatar_url' => $this->avatar_path
-                ? url('/storage/'.$this->avatar_path)
-                : null,
+            'avatar_url' => $this->resource->avatarUrlForRequest($request),
             'bio' => $this->bio,
             'rating_avg' => (float) $this->rating_avg,
             'rating_count' => (int) $this->rating_count,

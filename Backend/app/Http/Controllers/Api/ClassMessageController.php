@@ -23,7 +23,7 @@ class ClassMessageController extends Controller
         $afterId = max(0, (int) $request->query('after_id', 0));
 
         $messages = ClassMessage::query()
-            ->with('user:id,name')
+            ->with('user:id,name,avatar_path,updated_at')
             ->where('class_session_id', $classSession->id)
             ->where('type', 'chat')
             ->where('id', '>', $afterId)
@@ -71,7 +71,7 @@ class ClassMessageController extends Controller
             'body' => $body,
         ]);
 
-        $message->load('user:id,name');
+        $message->load('user:id,name,avatar_path,updated_at');
 
         return response()->json([
             'data' => (new ClassMessageResource($message))->resolve(),

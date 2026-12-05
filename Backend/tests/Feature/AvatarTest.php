@@ -2,6 +2,8 @@
 
 namespace Tests\Feature;
 
+use App\Models\ClassSession;
+use App\Models\Enrollment;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -216,5 +218,74 @@ class AvatarTest extends TestCase
             ])
             ->assertTooManyRequests()
             ->assertJsonPath('code', 'too_many_requests');
+    }
+
+    public function test_avatar_url_ikut_dikembalikan_pada_sesi_video_token_dan_chat(): void
+    {
+        config([
+            'services.agora.app_id' => 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+            'services.agora.app_certificate' => 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+        ]);
+
+        $tutor = User::factory()->create(['is_tutor' => true]);
+        $student = User::factory()->create(['is_tutor' => false]);
+
+        $this->actingAs($tutor, 'sanctum')
+            ->postJson('/api/me/avatar', [
+                'avatar' => UploadedFile::fake()->image('tutor.jpg', 150, 150),
+            ])
+            ->assertOk();
+
+        $this->actingAs($student, 'sanctum')
+            ->postJson('/api/me/avatar', [
+                'avatar' => UploadedFile::fake()->image('student.png', 150, 150),
+            ])
+            ->assertOk();
+
+        $tutor->refresh();
+        $student->refresh();
+
+        $session = ClassSession::factory()->create([
+            'tutor_id' => $tutor->id,
+            'start_time' => now()->addMinutes(5),
+            'duration_minutes' => 60,
+        ]);
+
+        Enrollment::factory()->create([
+            'class_session_id' => $session->id,
+            'student_id' => $student->id,
+            'status' => 'confirmed',
+        ]);
+
+        $expectedTutorUrl = "http://192.168.1.7:8000/api/avatars/{$tutor->id}?v={$tutor->updated_at->timestamp}";
+        $expectedStudentUrl = "http://192.168.1.7:8000/api/avatars/{$student->id}?v={$student->updated_at->timestamp}";
+
+        $this->actingAs($student, 'sanctum')
+            ->getJson('http://192.168.1.7:8000/api/class-sessions')
+            ->assertOk()
+            ->assertJsonPath('data.0.tutor.avatar_url', $expectedTutorUrl);
+
+        $this->actingAs($student, 'sanctum')
+            ->getJson("http://192.168.1.7:8000/api/class-sessions/{$session->id}")
+            ->assertOk()
+            ->assertJsonPath('data.tutor.avatar_url', $expectedTutorUrl);
+
+        $this->actingAs($student, 'sanctum')
+            ->postJson("http://192.168.1.7:8000/api/class-sessions/{$session->id}/video-token")
+            ->assertOk()
+            ->assertJsonPath('data.participants.tutor.avatar_url', $expectedTutorUrl)
+            ->assertJsonPath('data.participants.students.0.avatar_url', $expectedStudentUrl);
+
+        $this->actingAs($student, 'sanctum')
+            ->postJson("http://192.168.1.7:8000/api/class-sessions/{$session->id}/messages", [
+                'body' => 'Halo tutor',
+            ])
+            ->assertCreated()
+            ->assertJsonPath('data.avatar_url', $expectedStudentUrl);
+
+        $this->actingAs($tutor, 'sanctum')
+            ->getJson("http://192.168.1.7:8000/api/class-sessions/{$session->id}/messages")
+            ->assertOk()
+            ->assertJsonPath('data.messages.0.avatar_url', $expectedStudentUrl);
     }
 }

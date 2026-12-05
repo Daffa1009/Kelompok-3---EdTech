@@ -65,10 +65,10 @@ class VideoTokenController extends Controller
         }
 
         $classSession->load([
-            'tutor:id,name',
+            'tutor:id,name,avatar_path,updated_at',
             'enrollments' => fn ($enrollments) => $enrollments
                 ->where('status', 'confirmed')
-                ->with('student:id,name')
+                ->with('student:id,name,avatar_path,updated_at')
                 ->orderBy('id'),
         ]);
 
@@ -79,11 +79,13 @@ class VideoTokenController extends Controller
                     'tutor' => [
                         'id' => $classSession->tutor->id,
                         'name' => $classSession->tutor->name,
+                        'avatar_url' => $classSession->tutor->avatarUrlForRequest($request),
                     ],
                     'students' => $classSession->enrollments
                         ->map(fn (Enrollment $enrollment): array => [
                             'id' => $enrollment->student->id,
                             'name' => $enrollment->student->name,
+                            'avatar_url' => $enrollment->student->avatarUrlForRequest($request),
                         ])
                         ->values()
                         ->all(),

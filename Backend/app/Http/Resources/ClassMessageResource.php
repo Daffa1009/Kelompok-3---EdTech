@@ -16,6 +16,7 @@ class ClassMessageResource extends JsonResource
             'id' => $this->id,
             'user_id' => $this->user_id,
             'name' => $this->user->name,
+            'avatar_url' => $this->user->avatarUrlForRequest($request),
             'body' => $this->body,
             'created_at' => $this->created_at?->toIso8601String(),
         ];
