@@ -1,10 +1,10 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/network/api_exception.dart';
 import '../../core/theme/app_colors.dart';
@@ -13,11 +13,19 @@ import '../../core/theme/neo_box.dart';
 import '../sessions/session_detail_provider.dart';
 import '../sessions/sessions_provider.dart';
 import 'data/enrollment_repository.dart';
+import 'payment_inapp.dart';
+import 'snap_payment.dart';
 
 /// Layar status pembayaran dengan polling tiap 4 detik.
 class PaymentStatusScreen extends ConsumerStatefulWidget {
   final String enrollmentId;
-  const PaymentStatusScreen({super.key, required this.enrollmentId});
+  final Map<String, dynamic>? initialData;
+
+  const PaymentStatusScreen({
+    super.key,
+    required this.enrollmentId,
+    this.initialData,
+  });
 
   @override
   ConsumerState<PaymentStatusScreen> createState() =>
@@ -31,11 +39,23 @@ class _PaymentStatusScreenState extends ConsumerState<PaymentStatusScreen> {
   String? _error;
   bool _loading = true;
   bool _inFlight = false;
+  bool _refreshQueued = false;
+  bool _paymentBusy = false;
+  bool _paymentSyncDone = false;
   Timer? _poll;
+
+  bool get _isMobile =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS);
+
+  bool get _isDesktop => !kIsWeb && !_isMobile;
 
   @override
   void initState() {
     super.initState();
+    _enrollment = widget.initialData;
+    _loading = widget.initialData == null;
     _refresh();
     _poll = Timer.periodic(_pollInterval, (_) => _refresh());
   }
@@ -47,7 +67,11 @@ class _PaymentStatusScreenState extends ConsumerState<PaymentStatusScreen> {
   }
 
   Future<void> _refresh() async {
-    if (_inFlight) return;
+    if (_inFlight) {
+      _refreshQueued = true;
+      return;
+    }
+
     _inFlight = true;
 
     try {
@@ -92,27 +116,84 @@ class _PaymentStatusScreenState extends ConsumerState<PaymentStatusScreen> {
       }
     } finally {
       _inFlight = false;
+
+      if (_refreshQueued && mounted) {
+        _refreshQueued = false;
+        unawaited(_refresh());
+      }
     }
   }
 
-  Future<void> _openPaymentPage(String url) async {
-    final uri = Uri.tryParse(url);
-    if (uri == null || !uri.hasScheme) return;
+  /// Dipanggil sekali per percobaan pembayaran. Callback sukses dan
+  /// penutupan popup/WebView tidak boleh memicu sync ganda.
+  void _handlePaymentEvent() {
+    if (!mounted || _paymentSyncDone) return;
 
-    var opened = false;
+    _paymentSyncDone = true;
+    unawaited(_refresh());
+  }
+
+  Future<void> _startPayment(PaymentDetails payment) async {
+    if (_paymentBusy) return;
+
+    setState(() {
+      _paymentBusy = true;
+      _paymentSyncDone = false;
+    });
+
     try {
-      opened = await launchUrl(uri, mode: LaunchMode.platformDefault);
-    } catch (_) {
-      opened = false;
-    }
+      if (kIsWeb) {
+        if (!payment.canOpenWeb) {
+          _showMessage(
+            'Info pembayaran belum lengkap. Coba cek status sekarang.',
+          );
+          return;
+        }
 
-    if (!opened && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Halaman pembayaran tidak bisa dibuka. Coba lagi.'),
-        ),
+        await startSnapPayment(
+          snapToken: payment.snapToken!,
+          clientKey: payment.clientKey,
+          environment: payment.environment,
+          onPaymentEvent: _handlePaymentEvent,
+          onError: _showMessage,
+        );
+        return;
+      }
+
+      if (_isMobile) {
+        if (!payment.canOpenMobile) {
+          _showMessage(
+            'Halaman pembayaran belum tersedia. Coba cek status sekarang.',
+          );
+          return;
+        }
+
+        await openPaymentWebView(
+          context,
+          redirectUrl: payment.redirectUrl!,
+          finishUrl: payment.finishRedirectUrl,
+        );
+
+        _handlePaymentEvent();
+        return;
+      }
+
+      _showMessage(
+        'Pembayaran in-app tidak tersedia di desktop. '
+        'Gunakan web atau aplikasi Android/iOS.',
       );
+    } finally {
+      if (mounted) {
+        setState(() => _paymentBusy = false);
+      }
     }
+  }
+
+  void _showMessage(String message) {
+    if (!mounted) return;
+
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   @override
@@ -133,11 +214,10 @@ class _PaymentStatusScreenState extends ConsumerState<PaymentStatusScreen> {
       ),
       body: enrollment == null
           ? (_loading
-              ? const Center(
-                  child:
-                      CircularProgressIndicator(color: AppColors.primary),
-                )
-              : _ErrorView(message: _error, onRetry: _refresh))
+                ? const Center(
+                    child: CircularProgressIndicator(color: AppColors.primary),
+                  )
+                : _ErrorView(message: _error, onRetry: _refresh))
           : _buildContent(enrollment),
     );
   }
@@ -150,7 +230,7 @@ class _PaymentStatusScreenState extends ConsumerState<PaymentStatusScreen> {
     final transaction = enrollment['transaction'] is Map
         ? Map<String, dynamic>.from(enrollment['transaction'] as Map)
         : null;
-    final redirectUrl = transaction?['redirect_url'] as String?;
+    final payment = PaymentDetails.fromData(enrollment);
     final sessionId = enrollment['class_session_id']?.toString();
 
     return SingleChildScrollView(
@@ -194,26 +274,54 @@ class _PaymentStatusScreenState extends ConsumerState<PaymentStatusScreen> {
           ],
           const SizedBox(height: 24),
           if (status == 'pending_payment') ...[
-            if (redirectUrl != null && redirectUrl.isNotEmpty) ...[
+            if (_isDesktop)
+              const _DesktopPaymentNotice()
+            else if (_canOpenPayment(payment))
               NeoBox(
                 color: AppColors.primary,
-                shadowOffset: 4,
-                onTap: () => _openPaymentPage(redirectUrl),
+                shadowOffset: _paymentBusy ? 0 : 6,
+                onTap: _paymentBusy ? null : () => _startPayment(payment!),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
+                    if (_paymentBusy)
+                      const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          color: AppColors.white,
+                          strokeWidth: 2,
+                        ),
+                      )
+                    else
+                      const Icon(
+                        Icons.payment,
+                        color: AppColors.white,
+                        size: 18,
+                      ),
+                    const SizedBox(width: 8),
                     Text(
-                      'BUKA HALAMAN PEMBAYARAN',
+                      _paymentBusy ? 'MEMBUKA PEMBAYARAN...' : 'BAYAR SEKARANG',
                       style: AppText.labelLg.copyWith(color: AppColors.white),
                     ),
-                    const SizedBox(width: 8),
-                    const Icon(Icons.open_in_new,
-                        color: AppColors.white, size: 18),
                   ],
                 ),
+              )
+            else
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: AppColors.white,
+                  border: Border.all(color: AppColors.black, width: 2),
+                ),
+                child: Text(
+                  'Info pembayaran belum tersedia. '
+                  'Gunakan tombol cek status di bawah.',
+                  style: AppText.bodySm,
+                  textAlign: TextAlign.center,
+                ),
               ),
-              const SizedBox(height: 12),
-            ],
+            const SizedBox(height: 12),
             NeoBox(
               color: AppColors.white,
               shadowOffset: 4,
@@ -263,6 +371,14 @@ class _PaymentStatusScreenState extends ConsumerState<PaymentStatusScreen> {
     );
   }
 
+  bool _canOpenPayment(PaymentDetails? payment) {
+    if (payment == null) return false;
+
+    if (kIsWeb) return payment.canOpenWeb;
+
+    return payment.canOpenMobile;
+  }
+
   String? _countdown(String? expiresAt) {
     final expires = DateTime.tryParse(expiresAt ?? '')?.toLocal();
     if (expires == null) return null;
@@ -276,6 +392,34 @@ class _PaymentStatusScreenState extends ConsumerState<PaymentStatusScreen> {
   }
 }
 
+class _DesktopPaymentNotice extends StatelessWidget {
+  const _DesktopPaymentNotice();
+
+  @override
+  Widget build(BuildContext context) {
+    return NeoBox(
+      shadowOffset: 4,
+      child: Column(
+        children: [
+          const Icon(Icons.desktop_access_disabled, size: 32),
+          const SizedBox(height: 8),
+          Text(
+            'Pembayaran in-app tidak tersedia di desktop.',
+            style: AppText.bodyMd,
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Gunakan aplikasi web atau Android/iOS untuk membayar.',
+            style: AppText.bodySm,
+            textAlign: TextAlign.center,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _StatusHeader extends StatelessWidget {
   final String status;
   final String? countdown;
@@ -284,26 +428,30 @@ class _StatusHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final (Color color, IconData icon, String title, String subtitle) =
-        switch (status) {
+    final (
+      Color color,
+      IconData icon,
+      String title,
+      String subtitle,
+    ) = switch (status) {
       'confirmed' => (
-          AppColors.success,
-          Icons.check_circle,
-          'PEMBAYARAN BERHASIL',
-          'Kamu sudah terdaftar. Sampai jumpa di kelas!',
-        ),
+        AppColors.success,
+        Icons.check_circle,
+        'PEMBAYARAN BERHASIL',
+        'Kamu sudah terdaftar. Sampai jumpa di kelas!',
+      ),
       'cancelled' => (
-          AppColors.alert,
-          Icons.cancel,
-          'PEMBAYARAN GAGAL',
-          'Kursi sudah dilepas. Silakan daftar ulang jika masih tersedia.',
-        ),
+        AppColors.alert,
+        Icons.cancel,
+        'PEMBAYARAN GAGAL',
+        'Kursi sudah dilepas. Silakan daftar ulang jika masih tersedia.',
+      ),
       _ => (
-          AppColors.secondary,
-          Icons.hourglass_top,
-          'MENUNGGU PEMBAYARAN',
-          'Selesaikan pembayaran sebelum batas waktu berakhir.',
-        ),
+        AppColors.secondary,
+        Icons.hourglass_top,
+        'MENUNGGU PEMBAYARAN',
+        'Selesaikan pembayaran sebelum batas waktu berakhir.',
+      ),
     };
 
     return NeoBox(
@@ -319,8 +467,7 @@ class _StatusHeader extends StatelessWidget {
           if (countdown != null) ...[
             const SizedBox(height: 12),
             Container(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
               decoration: BoxDecoration(
                 color: AppColors.white,
                 border: Border.all(color: AppColors.black, width: 2),
@@ -340,19 +487,18 @@ class _SessionSummary extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tutor =
-        session['tutor'] is Map ? session['tutor'] as Map : const {};
+    final tutor = session['tutor'] is Map ? session['tutor'] as Map : const {};
     final tutorName = tutor['name'] as String? ?? 'Tutor';
     final title = session['title'] as String? ?? '';
     final subject = (session['subject'] as String? ?? '').toUpperCase();
     final duration = session['duration_minutes'] as int? ?? 60;
     final price = (session['price'] as num?)?.toDouble() ?? 0;
 
-    final startTime =
-        DateTime.tryParse(session['start_time'] as String? ?? '')?.toLocal();
+    final startTime = DateTime.tryParse(session['start_time'] as String? ?? '')
+        ?.toLocal();
     final schedule = startTime != null
         ? '${DateFormat('EEEE, dd MMM yyyy').format(startTime)} • '
-            '${DateFormat('HH:mm').format(startTime)} WIB'
+              '${DateFormat('HH:mm').format(startTime)} WIB'
         : 'Jadwal belum tersedia';
 
     return NeoBox(
@@ -415,9 +561,7 @@ class _ErrorView extends StatelessWidget {
                 color: AppColors.secondary,
                 shadowOffset: 4,
                 onTap: onRetry,
-                child: Center(
-                  child: Text('COBA LAGI', style: AppText.labelLg),
-                ),
+                child: Center(child: Text('COBA LAGI', style: AppText.labelLg)),
               ),
             ],
           ),

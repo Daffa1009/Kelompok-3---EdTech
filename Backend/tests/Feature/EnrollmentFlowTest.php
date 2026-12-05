@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\ClassSession;
 use App\Models\Enrollment;
+use App\Models\Transaction;
 use App\Models\User;
 use App\Services\MidtransService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -13,6 +14,17 @@ use Tests\TestCase;
 class EnrollmentFlowTest extends TestCase
 {
     use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        config([
+            'services.midtrans.client_key' => 'client-key-uji',
+            'services.midtrans.is_production' => false,
+            'services.midtrans.finish_redirect_url' => 'https://ajarin.invalid/payment/finish',
+        ]);
+    }
 
     private function student(): User
     {
@@ -54,7 +66,9 @@ class EnrollmentFlowTest extends TestCase
             ->assertJsonPath('data.enrollment.status', 'confirmed')
             ->assertJsonPath('data.enrollment.class_session_id', $session->id)
             ->assertJsonPath('data.redirect_url', null)
-            ->assertJsonPath('data.snap_token', null);
+            ->assertJsonPath('data.snap_token', null)
+            ->assertJsonPath('data.payment', null)
+            ->assertJsonPath('data.reused', false);
 
         $this->assertDatabaseHas('enrollments', [
             'class_session_id' => $session->id,
@@ -82,7 +96,14 @@ class EnrollmentFlowTest extends TestCase
             ->assertCreated()
             ->assertJsonPath('data.enrollment.status', 'pending_payment')
             ->assertJsonPath('data.redirect_url', 'https://app.sandbox.midtrans.com/snap/v4/redirection/uji')
-            ->assertJsonPath('data.snap_token', 'snap-token-uji');
+            ->assertJsonPath('data.snap_token', 'snap-token-uji')
+            ->assertJsonPath('data.payment.snap_token', 'snap-token-uji')
+            ->assertJsonPath('data.payment.redirect_url', 'https://app.sandbox.midtrans.com/snap/v4/redirection/uji')
+            ->assertJsonPath('data.payment.client_key', 'client-key-uji')
+            ->assertJsonPath('data.payment.environment', 'sandbox')
+            ->assertJsonPath('data.payment.finish_redirect_url', 'https://ajarin.invalid/payment/finish')
+            ->assertJsonPath('data.reused', false)
+            ->assertJsonMissingPath('data.payment.server_key');
 
         $enrollment = Enrollment::firstOrFail();
 
@@ -120,11 +141,95 @@ class EnrollmentFlowTest extends TestCase
             ->postJson("/api/class-sessions/{$session->id}/enroll")
             ->assertCreated()
             ->assertJsonPath('data.enrollment.id', $expired->id)
-            ->assertJsonPath('data.enrollment.status', 'pending_payment');
+            ->assertJsonPath('data.enrollment.status', 'pending_payment')
+            ->assertJsonPath('data.payment.snap_token', 'snap-token-uji')
+            ->assertJsonPath('data.reused', false);
 
         $this->assertDatabaseCount('enrollments', 1);
         $this->assertDatabaseCount('transactions', 1);
         $this->assertNotNull($response->json('data.redirect_url'));
+    }
+
+    public function test_pending_aktif_memakai_ulang_snap_token_tanpa_transaksi_baru(): void
+    {
+        $student = $this->student();
+        $session = $this->makeSession(['price' => 30000]);
+
+        $enrollment = Enrollment::factory()->pending()->create([
+            'class_session_id' => $session->id,
+            'student_id' => $student->id,
+        ]);
+
+        Transaction::factory()->create([
+            'enrollment_id' => $enrollment->id,
+            'amount' => 30000,
+            'snap_token' => 'snap-token-lama',
+            'redirect_url' => 'https://app.sandbox.midtrans.com/snap/v4/redirection/lama',
+        ]);
+
+        $this->mock(MidtransService::class, function (MockInterface $mock) {
+            $mock->shouldNotReceive('createTransaction');
+        });
+
+        $this->actingAs($student, 'sanctum')
+            ->postJson("/api/class-sessions/{$session->id}/enroll")
+            ->assertCreated()
+            ->assertJsonPath('data.enrollment.id', $enrollment->id)
+            ->assertJsonPath('data.payment.snap_token', 'snap-token-lama')
+            ->assertJsonPath('data.payment.redirect_url', 'https://app.sandbox.midtrans.com/snap/v4/redirection/lama')
+            ->assertJsonPath('data.reused', true);
+
+        $this->assertDatabaseCount('transactions', 1);
+        $this->assertSame('snap-token-lama', $enrollment->fresh()->latestTransaction->snap_token);
+    }
+
+    public function test_channel_mobile_mengirim_finish_redirect_url_ke_snap(): void
+    {
+        $student = $this->student();
+        $session = $this->makeSession(['price' => 45000]);
+
+        $this->mock(MidtransService::class, function (MockInterface $mock) {
+            $mock->shouldReceive('createTransaction')
+                ->once()
+                ->withArgs(fn ($transaction, $session, $user, $finishUrl) => $finishUrl === 'https://ajarin.invalid/payment/finish')
+                ->andReturn([
+                    'snap_token' => 'snap-token-mobile',
+                    'redirect_url' => 'https://app.sandbox.midtrans.com/snap/v4/redirection/mobile',
+                ]);
+        });
+
+        $this->actingAs($student, 'sanctum')
+            ->postJson("/api/class-sessions/{$session->id}/enroll", [
+                'payment_channel' => 'mobile',
+            ])
+            ->assertCreated()
+            ->assertJsonPath('data.payment.snap_token', 'snap-token-mobile');
+    }
+
+    public function test_detail_pending_mengembalikan_payment_tanpa_server_key(): void
+    {
+        $student = $this->student();
+        $session = $this->makeSession(['price' => 50000]);
+
+        $enrollment = Enrollment::factory()->pending()->create([
+            'class_session_id' => $session->id,
+            'student_id' => $student->id,
+        ]);
+
+        Transaction::factory()->create([
+            'enrollment_id' => $enrollment->id,
+            'amount' => 50000,
+            'snap_token' => 'snap-token-pending',
+            'redirect_url' => 'https://app.sandbox.midtrans.com/snap/v4/redirection/pending',
+        ]);
+
+        $this->actingAs($student, 'sanctum')
+            ->getJson("/api/enrollments/{$enrollment->id}")
+            ->assertOk()
+            ->assertJsonPath('data.payment.snap_token', 'snap-token-pending')
+            ->assertJsonPath('data.payment.client_key', 'client-key-uji')
+            ->assertJsonPath('data.payment.environment', 'sandbox')
+            ->assertJsonMissingPath('data.payment.server_key');
     }
 
     public function test_pending_kedaluwarsa_tidak_menghabiskan_kuota(): void

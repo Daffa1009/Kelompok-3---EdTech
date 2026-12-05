@@ -29,6 +29,7 @@ class MidtransService
         Transaction $transaction,
         ClassSession $session,
         User $student,
+        ?string $finishRedirectUrl = null,
     ): array {
         $this->configure();
 
@@ -54,6 +55,12 @@ class MidtransService
                 'duration' => 15,
             ],
         ];
+
+        // Hanya dipakai alur WebView mobile. Snap akan mengarahkan ke URL ini
+        // setelah pembayaran selesai, lalu NavigationDelegate menangkapnya.
+        if ($finishRedirectUrl !== null && $finishRedirectUrl !== '') {
+            $params['callbacks'] = ['finish' => $finishRedirectUrl];
+        }
 
         try {
             $result = Snap::createTransaction($params);

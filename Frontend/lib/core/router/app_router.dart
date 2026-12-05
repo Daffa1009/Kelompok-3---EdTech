@@ -86,8 +86,13 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/pembayaran/:id',
-        builder: (context, state) =>
-            PaymentStatusScreen(enrollmentId: state.pathParameters['id']!),
+        builder: (context, state) {
+          final extra = state.extra;
+          return PaymentStatusScreen(
+            enrollmentId: state.pathParameters['id']!,
+            initialData: extra is Map<String, dynamic> ? extra : null,
+          );
+        },
       ),
       GoRoute(
         path: '/live/:id',

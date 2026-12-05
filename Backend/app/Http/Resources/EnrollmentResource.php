@@ -30,6 +30,12 @@ class EnrollmentResource extends JsonResource
                     ? (new TransactionResource($this->latestTransaction))->resolve()
                     : null,
             ),
+            'payment' => $this->when(
+                $this->status === 'pending_payment'
+                    && $this->relationLoaded('latestTransaction')
+                    && $this->latestTransaction !== null,
+                fn () => (new PaymentInfoResource($this->latestTransaction))->resolve(),
+            ),
         ];
     }
 }

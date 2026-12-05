@@ -15,21 +15,23 @@ use Illuminate\Support\Str;
  */
 class EnrollmentService
 {
-    public function __construct(private readonly MidtransService $midtrans)
-    {
-    }
+    public function __construct(private readonly MidtransService $midtrans) {}
 
     /**
      * @return array{
      *     enrollment: Enrollment,
      *     transaction: ?Transaction,
      *     redirect_url: ?string,
-     *     snap_token: ?string
+     *     snap_token: ?string,
+     *     reused: bool
      * }
      */
-    public function enroll(User $student, ClassSession $session): array
-    {
-        return DB::transaction(function () use ($student, $session) {
+    public function enroll(
+        User $student,
+        ClassSession $session,
+        string $paymentChannel = 'web',
+    ): array {
+        return DB::transaction(function () use ($student, $session, $paymentChannel) {
             $locked = ClassSession::query()
                 ->whereKey($session->id)
                 ->lockForUpdate()
@@ -60,12 +62,13 @@ class EnrollmentService
             }
 
             $enrollment = Enrollment::query()
+                ->with('latestTransaction')
                 ->where('class_session_id', $locked->id)
                 ->where('student_id', $student->id)
                 ->lockForUpdate()
                 ->first();
 
-            if ($enrollment?->isActive()) {
+            if ($enrollment?->status === 'confirmed') {
                 throw new ApiException(
                     'Kamu sudah terdaftar di sesi ini.',
                     'already_enrolled',
@@ -73,14 +76,40 @@ class EnrollmentService
                 );
             }
 
-            $occupied = $locked->enrollments()->active()->count();
+            $reclaimingSeat = $enrollment?->status === 'pending_payment'
+                && $enrollment->isActive();
 
-            if ($occupied >= $locked->quota) {
-                throw new ApiException(
-                    'Kuota sesi ini sudah penuh.',
-                    'quota_full',
-                    422,
-                );
+            // Pending yang belum kedaluwarsa dan sudah punya Snap token:
+            // kembalikan token yang sama, jangan buat transaksi baru.
+            if ($reclaimingSeat && (int) $locked->price > 0) {
+                $existing = $enrollment->latestTransaction;
+
+                if (
+                    $existing !== null
+                    && $existing->status === 'pending'
+                    && $existing->snap_token !== null
+                    && $existing->snap_token !== ''
+                ) {
+                    return [
+                        'enrollment' => $enrollment,
+                        'transaction' => $existing,
+                        'redirect_url' => $existing->redirect_url,
+                        'snap_token' => $existing->snap_token,
+                        'reused' => true,
+                    ];
+                }
+            }
+
+            if (! $reclaimingSeat) {
+                $occupied = $locked->enrollments()->active()->count();
+
+                if ($occupied >= $locked->quota) {
+                    throw new ApiException(
+                        'Kuota sesi ini sudah penuh.',
+                        'quota_full',
+                        422,
+                    );
+                }
             }
 
             if ((int) $locked->price === 0) {
@@ -97,6 +126,7 @@ class EnrollmentService
                     'transaction' => null,
                     'redirect_url' => null,
                     'snap_token' => null,
+                    'reused' => false,
                 ];
             }
 
@@ -119,10 +149,15 @@ class EnrollmentService
                 'status' => 'pending',
             ]);
 
+            $finishRedirectUrl = $paymentChannel === 'mobile'
+                ? (string) config('services.midtrans.finish_redirect_url')
+                : null;
+
             $snap = $this->midtrans->createTransaction(
                 $transaction,
                 $locked,
                 $student,
+                $finishRedirectUrl,
             );
 
             $transaction->update([
@@ -135,6 +170,7 @@ class EnrollmentService
                 'transaction' => $transaction,
                 'redirect_url' => $snap['redirect_url'],
                 'snap_token' => $snap['snap_token'],
+                'reused' => false,
             ];
         });
     }

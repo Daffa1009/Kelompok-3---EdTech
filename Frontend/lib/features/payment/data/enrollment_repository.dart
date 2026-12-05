@@ -7,6 +7,57 @@ final enrollmentRepositoryProvider = Provider<EnrollmentRepository>(
   (ref) => EnrollmentRepository(ref.watch(apiClientProvider)),
 );
 
+/// Info pembayaran Midtrans yang aman dipakai client.
+///
+/// Server Key tidak pernah ada di sini; backend hanya mengirim token,
+/// redirect URL, Client Key, dan nama environment.
+class PaymentDetails {
+  final String? snapToken;
+  final String? redirectUrl;
+  final String clientKey;
+  final String environment;
+  final String finishRedirectUrl;
+
+  const PaymentDetails({
+    this.snapToken,
+    this.redirectUrl,
+    required this.clientKey,
+    required this.environment,
+    this.finishRedirectUrl = '',
+  });
+
+  bool get canOpenWeb =>
+      snapToken != null && snapToken!.isNotEmpty && clientKey.isNotEmpty;
+
+  bool get canOpenMobile => redirectUrl != null && redirectUrl!.isNotEmpty;
+
+  bool get isProduction => environment == 'production';
+
+  static PaymentDetails? fromData(Map<String, dynamic> data) {
+    final raw = data['payment'];
+    if (raw is! Map) return null;
+
+    final snapToken = raw['snap_token']?.toString();
+    final redirectUrl = raw['redirect_url']?.toString();
+    final clientKey = raw['client_key']?.toString() ?? '';
+    final environment = raw['environment']?.toString() ?? 'sandbox';
+    final finishRedirectUrl = raw['finish_redirect_url']?.toString() ?? '';
+
+    if ((snapToken == null || snapToken.isEmpty) &&
+        (redirectUrl == null || redirectUrl.isEmpty)) {
+      return null;
+    }
+
+    return PaymentDetails(
+      snapToken: snapToken,
+      redirectUrl: redirectUrl,
+      clientKey: clientKey,
+      environment: environment,
+      finishRedirectUrl: finishRedirectUrl,
+    );
+  }
+}
+
 /// Daftar enrollment + waktu server saat respons dibuat.
 class EnrollmentListResult {
   final List<Map<String, dynamic>> items;
@@ -34,9 +85,18 @@ class EnrollmentRepository {
   );
 
   /// Daftar sesi. Gratis → langsung `confirmed`; berbayar → `pending_payment`
-  /// beserta `redirect_url` Midtrans.
-  Future<Map<String, dynamic>> enroll(String sessionId) async {
-    final data = await _client.post('/class-sessions/$sessionId/enroll');
+  /// beserta info pembayaran Midtrans.
+  ///
+  /// [paymentChannel] (`web`/`mobile`) menentukan apakah backend perlu
+  /// menambahkan finish callback untuk WebView mobile.
+  Future<Map<String, dynamic>> enroll(
+    String sessionId, {
+    String? paymentChannel,
+  }) async {
+    final data = await _client.post(
+      '/class-sessions/$sessionId/enroll',
+      data: paymentChannel == null ? null : {'payment_channel': paymentChannel},
+    );
     return _dataFrom(data);
   }
 
@@ -81,8 +141,7 @@ class EnrollmentRepository {
 
   /// Tanya status ke Midtrans lalu simpan hasilnya (untuk lokal tanpa webhook).
   Future<Map<String, dynamic>> syncPayment(String enrollmentId) async {
-    final data =
-        await _client.post('/enrollments/$enrollmentId/sync-payment');
+    final data = await _client.post('/enrollments/$enrollmentId/sync-payment');
     return _dataFrom(data);
   }
 

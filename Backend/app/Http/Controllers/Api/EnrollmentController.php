@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Exceptions\ApiException;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\EnrollmentResource;
+use App\Http\Resources\PaymentInfoResource;
 use App\Models\ClassSession;
 use App\Models\Enrollment;
 use App\Models\Review;
@@ -22,13 +23,25 @@ class EnrollmentController extends Controller
         ClassSession $classSession,
         EnrollmentService $enrollments,
     ): JsonResponse {
-        $result = $enrollments->enroll($request->user(), $classSession);
+        $validated = $request->validate([
+            'payment_channel' => ['sometimes', 'string', 'in:web,mobile'],
+        ]);
+
+        $result = $enrollments->enroll(
+            $request->user(),
+            $classSession,
+            $validated['payment_channel'] ?? 'web',
+        );
 
         return response()->json([
             'data' => [
                 'enrollment' => (new EnrollmentResource($result['enrollment']))->resolve(),
                 'redirect_url' => $result['redirect_url'],
                 'snap_token' => $result['snap_token'],
+                'payment' => $result['transaction']
+                    ? (new PaymentInfoResource($result['transaction']))->resolve()
+                    : null,
+                'reused' => $result['reused'],
             ],
         ], 201);
     }
