@@ -5,6 +5,10 @@ allprojects {
     }
 }
 
+// Beberapa plugin native (mis. agora_rtc_engine) memakai compileSdk lama.
+// Samakan dengan compileSdk aplikasi agar dependency AndroidX modern bisa dipakai.
+extra["compileSdkVersion"] = 36
+
 val newBuildDir: Directory =
     rootProject.layout.buildDirectory
         .dir("../../build")

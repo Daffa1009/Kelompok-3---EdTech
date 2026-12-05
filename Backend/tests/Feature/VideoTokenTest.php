@@ -89,7 +89,7 @@ class VideoTokenTest extends TestCase
         $this->assertIsString($token);
         $this->assertStringStartsWith('007', $token);
 
-        $accessToken = new \AccessToken2();
+        $accessToken = new \AccessToken2;
         $this->assertTrue($accessToken->parse($token));
         $this->assertTrue($accessToken->verifySignature(self::CERTIFICATE));
         $this->assertSame(self::APP_ID, $accessToken->appId);
@@ -122,6 +122,70 @@ class VideoTokenTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.uid', $student->id)
             ->assertJsonPath('data.channel_name', 'ajarin-'.$session->id);
+    }
+
+    public function test_respons_token_menyertakan_tutor_dan_siswa_confirmed_saja(): void
+    {
+        $tutor = $this->tutor();
+        $confirmedA = $this->student();
+        $confirmedB = $this->student();
+        $pending = $this->student();
+        $session = $this->makeSession($tutor);
+
+        Enrollment::factory()->create([
+            'class_session_id' => $session->id,
+            'student_id' => $confirmedA->id,
+            'status' => 'confirmed',
+        ]);
+        Enrollment::factory()->create([
+            'class_session_id' => $session->id,
+            'student_id' => $confirmedB->id,
+            'status' => 'confirmed',
+        ]);
+        Enrollment::factory()->pending()->create([
+            'class_session_id' => $session->id,
+            'student_id' => $pending->id,
+        ]);
+
+        $this->actingAs($tutor, 'sanctum')
+            ->postJson("/api/class-sessions/{$session->id}/video-token")
+            ->assertOk()
+            ->assertJsonPath('data.participants.tutor.id', $tutor->id)
+            ->assertJsonPath('data.participants.tutor.name', $tutor->name)
+            ->assertJsonCount(2, 'data.participants.students')
+            ->assertJsonPath('data.participants.students.0.id', $confirmedA->id)
+            ->assertJsonPath('data.participants.students.0.name', $confirmedA->name)
+            ->assertJsonPath('data.participants.students.1.id', $confirmedB->id)
+            ->assertJsonPath('data.participants.students.1.name', $confirmedB->name);
+    }
+
+    public function test_siswa_confirmed_mendapat_daftar_peserta_yang_sama(): void
+    {
+        $tutor = $this->tutor();
+        $student = $this->student();
+        $otherStudent = $this->student();
+        $session = $this->makeSession($tutor);
+
+        Enrollment::factory()->create([
+            'class_session_id' => $session->id,
+            'student_id' => $student->id,
+            'status' => 'confirmed',
+        ]);
+        Enrollment::factory()->create([
+            'class_session_id' => $session->id,
+            'student_id' => $otherStudent->id,
+            'status' => 'confirmed',
+        ]);
+
+        $this->actingAs($student, 'sanctum')
+            ->postJson("/api/class-sessions/{$session->id}/video-token")
+            ->assertOk()
+            ->assertJsonPath('data.uid', $student->id)
+            ->assertJsonPath('data.participants.tutor.id', $tutor->id)
+            ->assertJsonPath('data.participants.tutor.name', $tutor->name)
+            ->assertJsonCount(2, 'data.participants.students')
+            ->assertJsonPath('data.participants.students.0.id', $student->id)
+            ->assertJsonPath('data.participants.students.1.id', $otherStudent->id);
     }
 
     public function test_siswa_pending_payment_ditolak(): void

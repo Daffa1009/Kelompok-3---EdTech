@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Exceptions\ApiException;
 use App\Http\Controllers\Controller;
 use App\Models\ClassSession;
+use App\Models\Enrollment;
 use App\Services\AgoraTokenService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -63,8 +64,31 @@ class VideoTokenController extends Controller
             );
         }
 
+        $classSession->load([
+            'tutor:id,name',
+            'enrollments' => fn ($enrollments) => $enrollments
+                ->where('status', 'confirmed')
+                ->with('student:id,name')
+                ->orderBy('id'),
+        ]);
+
         return response()->json([
-            'data' => $agora->buildFor($classSession, $user),
+            'data' => [
+                ...$agora->buildFor($classSession, $user),
+                'participants' => [
+                    'tutor' => [
+                        'id' => $classSession->tutor->id,
+                        'name' => $classSession->tutor->name,
+                    ],
+                    'students' => $classSession->enrollments
+                        ->map(fn (Enrollment $enrollment): array => [
+                            'id' => $enrollment->student->id,
+                            'name' => $enrollment->student->name,
+                        ])
+                        ->values()
+                        ->all(),
+                ],
+            ],
         ]);
     }
 }
