@@ -69,13 +69,41 @@ class AuthNotifier extends Notifier<AsyncValue<Map<String, dynamic>?>> {
     final user = await ref
         .read(authRepositoryProvider)
         .uploadAvatar(jpegBytes);
-    state = AsyncData(user);
+    state = AsyncData(_withFreshAvatarVersion(user));
   }
 
   Future<void> deleteAvatar() async {
     final user = await ref.read(authRepositoryProvider).deleteAvatar();
     state = AsyncData(user);
   }
+}
+
+/// Pastikan URL avatar di state aktif berbeda dari URL lama, sehingga
+/// `Image.network` di halaman Akun, top bar, dan sesi live langsung memuat
+/// foto terbaru tanpa menunggu cache browser kedaluwarsa.
+Map<String, dynamic> _withFreshAvatarVersion(Map<String, dynamic> user) {
+  final url = user['avatar_url'];
+
+  if (url is! String || url.trim().isEmpty) {
+    return user;
+  }
+
+  final uri = Uri.tryParse(url);
+  if (uri == null) {
+    return user;
+  }
+
+  return {
+    ...user,
+    'avatar_url': uri
+        .replace(
+          queryParameters: {
+            ...uri.queryParameters,
+            'v': DateTime.now().microsecondsSinceEpoch.toString(),
+          },
+        )
+        .toString(),
+  };
 }
 
 /// Profil user yang sedang login, mengikuti [authStateProvider].

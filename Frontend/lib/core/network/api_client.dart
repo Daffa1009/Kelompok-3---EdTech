@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../storage/token_storage.dart';
 import 'api_exception.dart';
+import 'lenient_json_transformer.dart';
 
 /// Diisi lewat `--dart-define-from-file=.env.json`.
 const apiBaseUrl = String.fromEnvironment('API_BASE_URL');
@@ -25,6 +26,7 @@ class ApiClient {
                 sendTimeout: const Duration(seconds: 15),
                 receiveTimeout: const Duration(seconds: 20),
                 headers: const {'Accept': 'application/json'},
+                transformer: LenientJsonTransformer(),
               ),
             ) {
     _dio.interceptors.add(

@@ -155,10 +155,11 @@ void main() {
     await container
         .read(authStateProvider.notifier)
         .uploadAvatar(Uint8List.fromList([1, 2, 3]));
-    expect(
-      container.read(authStateProvider).value?['avatar_url'],
-      'http://localhost:8000/api/avatars/1?v=123',
-    );
+    final avatarUrl = container.read(authStateProvider).value?['avatar_url'] as String?;
+
+    expect(avatarUrl, startsWith('http://localhost:8000/api/avatars/1?'));
+    expect(Uri.parse(avatarUrl!).queryParameters['v'], isNotNull);
+    expect(Uri.parse(avatarUrl).queryParameters['v'], isNot('123'));
 
     await container.read(authStateProvider.notifier).deleteAvatar();
     expect(container.read(authStateProvider).value?['avatar_url'], isNull);

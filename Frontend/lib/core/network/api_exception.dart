@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
 
 /// Error dari API Laravel yang sudah dipetakan ke pesan aman untuk UI.
@@ -59,22 +61,22 @@ class ApiException implements Exception {
 
   factory ApiException._fromResponse(Response<dynamic>? response) {
     final status = response?.statusCode;
-    final data = response?.data;
+    final payload = _jsonMap(response?.data);
 
     String? message;
     String? code;
     final fields = <String, List<String>>{};
 
-    if (data is Map) {
-      final rawMessage = data['message'];
+    if (payload != null) {
+      final rawMessage = payload['message'];
       if (rawMessage is String && rawMessage.trim().isNotEmpty) {
         message = rawMessage;
       }
 
-      final rawCode = data['code'];
+      final rawCode = payload['code'];
       if (rawCode is String) code = rawCode;
 
-      final rawErrors = data['errors'];
+      final rawErrors = payload['errors'];
       if (rawErrors is Map) {
         rawErrors.forEach((key, value) {
           if (value is List) {
@@ -91,6 +93,7 @@ class ApiException implements Exception {
       401 => 'Sesi berakhir. Silakan masuk kembali.',
       403 => 'Kamu tidak punya akses ke aksi ini.',
       404 => 'Data yang diminta tidak ditemukan.',
+      413 => 'File yang dikirim terlalu besar.',
       422 => 'Data yang dikirim tidak valid.',
       429 => 'Terlalu banyak percobaan. Coba lagi beberapa saat lagi.',
       _ => 'Terjadi kesalahan pada server.',
@@ -102,6 +105,36 @@ class ApiException implements Exception {
       statusCode: status,
       fieldErrors: fields,
     );
+  }
+
+  /// Ambil payload JSON dari body Dio, termasuk bila body berupa teks yang
+  /// diawali peringatan PHP/HTML sebelum objek JSON Laravel.
+  static Map<String, dynamic>? _jsonMap(dynamic data) {
+    if (data is Map) return Map<String, dynamic>.from(data);
+    if (data is! String) return null;
+
+    final text = data.trim();
+    if (text.isEmpty) return null;
+
+    final decoded = _tryDecode(text);
+    if (decoded is Map) return Map<String, dynamic>.from(decoded);
+
+    final start = text.indexOf('{');
+    final end = text.lastIndexOf('}');
+    if (start >= 0 && end > start) {
+      final extracted = _tryDecode(text.substring(start, end + 1));
+      if (extracted is Map) return Map<String, dynamic>.from(extracted);
+    }
+
+    return null;
+  }
+
+  static dynamic _tryDecode(String text) {
+    try {
+      return jsonDecode(text);
+    } on FormatException {
+      return null;
+    }
   }
 
   @override
