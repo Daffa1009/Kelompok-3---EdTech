@@ -8,6 +8,7 @@ import '../../core/network/api_exception.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text_styles.dart';
 import '../../core/theme/neo_box.dart';
+import '../../core/widgets/responsive_content.dart';
 import 'data/session_repository.dart';
 import 'sessions_provider.dart';
 import '../auth/auth_provider.dart';
@@ -74,194 +75,198 @@ class _MySessionsScreenState extends ConsumerState<MySessionsScreen> {
               ),
             )
           : null,
-      body: scheduleAsync.when(
-        loading: () => const Center(
-          child: CircularProgressIndicator(color: AppColors.primary),
-        ),
-        error: (e, _) => Center(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: NeoBox(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(Icons.wifi_off, size: 48),
-                  const SizedBox(height: 16),
-                  Text('Gagal memuat jadwal', style: AppText.headlineMd),
-                  const SizedBox(height: 8),
-                  Text(
-                    e is ApiException
-                        ? e.message
-                        : 'Terjadi kesalahan. Silakan coba lagi.',
-                    style: AppText.bodyMd,
-                    textAlign: TextAlign.center,
-                  ),
-                  const SizedBox(height: 16),
-                  NeoBox(
-                    color: AppColors.primary,
-                    onTap: () => ref.invalidate(mySchedulesProvider),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 8,
-                    ),
-                    child: Text(
-                      'COBA LAGI',
-                      style: AppText.labelLg.copyWith(color: AppColors.white),
-                    ),
-                  ),
-                ],
-              ),
-            ),
+      body: CenteredMaxWidth(
+        child: scheduleAsync.when(
+          loading: () => const Center(
+            child: CircularProgressIndicator(color: AppColors.primary),
           ),
-        ),
-        data: (data) {
-          if (_lastServerTime != data.serverTime) {
-            _lastServerTime = data.serverTime;
-            _serverOffset = data.serverTime.difference(DateTime.now());
-          }
-
-          final now = DateTime.now().add(_serverOffset);
-          final displaySessions = _selectedTab == 0 ? data.upcoming : data.done;
-
-          return Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.all(16),
-                child: Row(
+          error: (e, _) => Center(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: NeoBox(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    Expanded(
-                      child: GestureDetector(
-                        onTap: () => setState(() => _selectedTab = 0),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          decoration: BoxDecoration(
-                            color: _selectedTab == 0
-                                ? AppColors.primary
-                                : AppColors.white,
-                            border: Border.all(
-                              color: AppColors.black,
-                              width: 3,
-                            ),
-                            boxShadow: _selectedTab == 0
-                                ? const [
-                                    BoxShadow(
-                                      color: AppColors.black,
-                                      offset: Offset(4, 4),
-                                    ),
-                                  ]
-                                : null,
-                          ),
-                          child: Center(
-                            child: Text(
-                              'AKAN DATANG',
-                              style: AppText.labelLg.copyWith(
-                                color: _selectedTab == 0
-                                    ? AppColors.white
-                                    : AppColors.black,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
+                    const Icon(Icons.wifi_off, size: 48),
+                    const SizedBox(height: 16),
+                    Text('Gagal memuat jadwal', style: AppText.headlineMd),
+                    const SizedBox(height: 8),
+                    Text(
+                      e is ApiException
+                          ? e.message
+                          : 'Terjadi kesalahan. Silakan coba lagi.',
+                      style: AppText.bodyMd,
+                      textAlign: TextAlign.center,
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: GestureDetector(
-                        onTap: () => setState(() => _selectedTab = 1),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          decoration: BoxDecoration(
-                            color: _selectedTab == 1
-                                ? AppColors.primary
-                                : AppColors.white,
-                            border: Border.all(
-                              color: AppColors.black,
-                              width: 3,
-                            ),
-                            boxShadow: _selectedTab == 1
-                                ? const [
-                                    BoxShadow(
-                                      color: AppColors.black,
-                                      offset: Offset(4, 4),
-                                    ),
-                                  ]
-                                : null,
-                          ),
-                          child: Center(
-                            child: Text(
-                              'SELESAI',
-                              style: AppText.labelLg.copyWith(
-                                color: _selectedTab == 1
-                                    ? AppColors.white
-                                    : AppColors.black,
-                              ),
-                            ),
-                          ),
-                        ),
+                    const SizedBox(height: 16),
+                    NeoBox(
+                      color: AppColors.primary,
+                      onTap: () => ref.invalidate(mySchedulesProvider),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 8,
+                      ),
+                      child: Text(
+                        'COBA LAGI',
+                        style: AppText.labelLg.copyWith(color: AppColors.white),
                       ),
                     ),
                   ],
                 ),
               ),
-              Expanded(
-                child: displaySessions.isEmpty
-                    ? Center(
-                        child: Padding(
-                          padding: const EdgeInsets.all(16),
-                          child: NeoBox(
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const Icon(
-                                  Icons.event_note_outlined,
-                                  size: 48,
-                                  color: AppColors.black,
+            ),
+          ),
+          data: (data) {
+            if (_lastServerTime != data.serverTime) {
+              _lastServerTime = data.serverTime;
+              _serverOffset = data.serverTime.difference(DateTime.now());
+            }
+
+            final now = DateTime.now().add(_serverOffset);
+            final displaySessions = _selectedTab == 0
+                ? data.upcoming
+                : data.done;
+
+            return Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: GestureDetector(
+                          onTap: () => setState(() => _selectedTab = 0),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            decoration: BoxDecoration(
+                              color: _selectedTab == 0
+                                  ? AppColors.primary
+                                  : AppColors.white,
+                              border: Border.all(
+                                color: AppColors.black,
+                                width: 3,
+                              ),
+                              boxShadow: _selectedTab == 0
+                                  ? const [
+                                      BoxShadow(
+                                        color: AppColors.black,
+                                        offset: Offset(4, 4),
+                                      ),
+                                    ]
+                                  : null,
+                            ),
+                            child: Center(
+                              child: Text(
+                                'AKAN DATANG',
+                                style: AppText.labelLg.copyWith(
+                                  color: _selectedTab == 0
+                                      ? AppColors.white
+                                      : AppColors.black,
                                 ),
-                                const SizedBox(height: 16),
-                                Text(
-                                  _selectedTab == 0
-                                      ? 'Belum ada jadwal'
-                                      : 'Belum ada riwayat',
-                                  style: AppText.headlineMd,
-                                ),
-                                const SizedBox(height: 8),
-                                Text(
-                                  isTutor
-                                      ? 'Ketuk tombol "Buat Sesi" untuk membuat agenda baru.'
-                                      : 'Cari dan daftar sesi di tab Beranda.',
-                                  style: AppText.bodyMd,
-                                  textAlign: TextAlign.center,
-                                ),
-                              ],
+                              ),
                             ),
                           ),
                         ),
-                      )
-                    : RefreshIndicator(
-                        onRefresh: () async =>
-                            ref.invalidate(mySchedulesProvider),
-                        child: ListView.separated(
-                          padding: const EdgeInsets.all(16),
-                          itemCount: displaySessions.length,
-                          separatorBuilder: (ctx, idx) =>
-                              const SizedBox(height: 16),
-                          itemBuilder: (context, index) {
-                            final entry = displaySessions[index];
-
-                            return _SessionCard(
-                              entry: entry,
-                              now: now,
-                              isTutor: data.isTutor,
-                              onCancel: () =>
-                                  _cancelSession(context, ref, entry.session),
-                            );
-                          },
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: GestureDetector(
+                          onTap: () => setState(() => _selectedTab = 1),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            decoration: BoxDecoration(
+                              color: _selectedTab == 1
+                                  ? AppColors.primary
+                                  : AppColors.white,
+                              border: Border.all(
+                                color: AppColors.black,
+                                width: 3,
+                              ),
+                              boxShadow: _selectedTab == 1
+                                  ? const [
+                                      BoxShadow(
+                                        color: AppColors.black,
+                                        offset: Offset(4, 4),
+                                      ),
+                                    ]
+                                  : null,
+                            ),
+                            child: Center(
+                              child: Text(
+                                'SELESAI',
+                                style: AppText.labelLg.copyWith(
+                                  color: _selectedTab == 1
+                                      ? AppColors.white
+                                      : AppColors.black,
+                                ),
+                              ),
+                            ),
+                          ),
                         ),
                       ),
-              ),
-            ],
-          );
-        },
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: displaySessions.isEmpty
+                      ? Center(
+                          child: Padding(
+                            padding: const EdgeInsets.all(16),
+                            child: NeoBox(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(
+                                    Icons.event_note_outlined,
+                                    size: 48,
+                                    color: AppColors.black,
+                                  ),
+                                  const SizedBox(height: 16),
+                                  Text(
+                                    _selectedTab == 0
+                                        ? 'Belum ada jadwal'
+                                        : 'Belum ada riwayat',
+                                    style: AppText.headlineMd,
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    isTutor
+                                        ? 'Ketuk tombol "Buat Sesi" untuk membuat agenda baru.'
+                                        : 'Cari dan daftar sesi di tab Beranda.',
+                                    style: AppText.bodyMd,
+                                    textAlign: TextAlign.center,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        )
+                      : RefreshIndicator(
+                          onRefresh: () async =>
+                              ref.invalidate(mySchedulesProvider),
+                          child: ListView.separated(
+                            padding: const EdgeInsets.all(16),
+                            itemCount: displaySessions.length,
+                            separatorBuilder: (ctx, idx) =>
+                                const SizedBox(height: 16),
+                            itemBuilder: (context, index) {
+                              final entry = displaySessions[index];
+
+                              return _SessionCard(
+                                entry: entry,
+                                now: now,
+                                isTutor: data.isTutor,
+                                onCancel: () =>
+                                    _cancelSession(context, ref, entry.session),
+                              );
+                            },
+                          ),
+                        ),
+                ),
+              ],
+            );
+          },
+        ),
       ),
     );
   }

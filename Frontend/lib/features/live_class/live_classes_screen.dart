@@ -8,6 +8,7 @@ import '../../core/network/api_exception.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text_styles.dart';
 import '../../core/theme/neo_box.dart';
+import '../../core/widgets/responsive_content.dart';
 import '../sessions/sessions_provider.dart';
 
 /// Tab Kelas Live: menampilkan sesi yang sedang berada di jendela live
@@ -52,74 +53,76 @@ class _LiveClassesScreenState extends ConsumerState<LiveClassesScreen> {
         title: Text('KELAS LIVE', style: AppText.headlineMd),
         centerTitle: true,
       ),
-      body: scheduleAsync.when(
-        loading: () => const Center(
-          child: CircularProgressIndicator(color: AppColors.primary),
-        ),
-        error: (error, _) => Center(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: NeoBox(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(Icons.wifi_off, size: 48),
-                  const SizedBox(height: 16),
-                  Text('Gagal memuat kelas live', style: AppText.headlineMd),
-                  const SizedBox(height: 8),
-                  Text(
-                    error is ApiException
-                        ? error.message
-                        : 'Terjadi kesalahan. Silakan coba lagi.',
-                    style: AppText.bodyMd,
-                    textAlign: TextAlign.center,
-                  ),
-                  const SizedBox(height: 16),
-                  NeoBox(
-                    color: AppColors.primary,
-                    shadowOffset: 4,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 10,
+      body: CenteredMaxWidth(
+        child: scheduleAsync.when(
+          loading: () => const Center(
+            child: CircularProgressIndicator(color: AppColors.primary),
+          ),
+          error: (error, _) => Center(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: NeoBox(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.wifi_off, size: 48),
+                    const SizedBox(height: 16),
+                    Text('Gagal memuat kelas live', style: AppText.headlineMd),
+                    const SizedBox(height: 8),
+                    Text(
+                      error is ApiException
+                          ? error.message
+                          : 'Terjadi kesalahan. Silakan coba lagi.',
+                      style: AppText.bodyMd,
+                      textAlign: TextAlign.center,
                     ),
-                    onTap: () => ref.invalidate(mySchedulesProvider),
-                    child: Text(
-                      'COBA LAGI',
-                      style: AppText.labelLg.copyWith(color: AppColors.white),
+                    const SizedBox(height: 16),
+                    NeoBox(
+                      color: AppColors.primary,
+                      shadowOffset: 4,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 10,
+                      ),
+                      onTap: () => ref.invalidate(mySchedulesProvider),
+                      child: Text(
+                        'COBA LAGI',
+                        style: AppText.labelLg.copyWith(color: AppColors.white),
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
+          data: (data) {
+            if (_lastServerTime != data.serverTime) {
+              _lastServerTime = data.serverTime;
+              _serverOffset = data.serverTime.difference(DateTime.now());
+            }
+
+            final now = DateTime.now().add(_serverOffset);
+            final entries =
+                <ScheduleEntry>[...data.upcoming, ...data.done]
+                    .where((entry) => _isLiveNow(entry, data.isTutor, now))
+                    .toList()
+                  ..sort((a, b) => _startOf(a).compareTo(_startOf(b)));
+
+            return RefreshIndicator(
+              onRefresh: () async => ref.invalidate(mySchedulesProvider),
+              child: entries.isEmpty
+                  ? _buildEmptyState()
+                  : ListView.separated(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: const EdgeInsets.all(16),
+                      itemCount: entries.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: 16),
+                      itemBuilder: (context, index) =>
+                          _LiveSessionCard(entry: entries[index], now: now),
+                    ),
+            );
+          },
         ),
-        data: (data) {
-          if (_lastServerTime != data.serverTime) {
-            _lastServerTime = data.serverTime;
-            _serverOffset = data.serverTime.difference(DateTime.now());
-          }
-
-          final now = DateTime.now().add(_serverOffset);
-          final entries =
-              <ScheduleEntry>[...data.upcoming, ...data.done]
-                  .where((entry) => _isLiveNow(entry, data.isTutor, now))
-                  .toList()
-                ..sort((a, b) => _startOf(a).compareTo(_startOf(b)));
-
-          return RefreshIndicator(
-            onRefresh: () async => ref.invalidate(mySchedulesProvider),
-            child: entries.isEmpty
-                ? _buildEmptyState()
-                : ListView.separated(
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    padding: const EdgeInsets.all(16),
-                    itemCount: entries.length,
-                    separatorBuilder: (_, _) => const SizedBox(height: 16),
-                    itemBuilder: (context, index) =>
-                        _LiveSessionCard(entry: entries[index], now: now),
-                  ),
-          );
-        },
       ),
     );
   }

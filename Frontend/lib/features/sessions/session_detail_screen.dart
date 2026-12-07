@@ -7,6 +7,7 @@ import '../../core/network/api_exception.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text_styles.dart';
 import '../../core/theme/neo_box.dart';
+import '../../core/widgets/responsive_content.dart';
 import '../../core/widgets/user_avatar.dart';
 import 'session_detail_provider.dart';
 import '../payment/enrollment_controller.dart';
@@ -161,176 +162,182 @@ class SessionDetailScreen extends ConsumerWidget {
 
           return Stack(
             children: [
-              SingleChildScrollView(
-                padding: const EdgeInsets.only(
-                  left: 16,
-                  right: 16,
-                  top: 8,
-                  bottom: 100,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: AppColors.secondary,
-                            border: Border.all(
-                              color: AppColors.black,
-                              width: 2,
-                            ),
-                            boxShadow: const [
-                              BoxShadow(
-                                color: AppColors.black,
-                                offset: Offset(2, 2),
-                              ),
-                            ],
-                          ),
-                          child: Text(subject, style: AppText.labelSm),
-                        ),
-                        const SizedBox(width: 8),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: AppColors.primary,
-                            border: Border.all(
-                              color: AppColors.black,
-                              width: 2,
-                            ),
-                            boxShadow: const [
-                              BoxShadow(
-                                color: AppColors.black,
-                                offset: Offset(2, 2),
-                              ),
-                            ],
-                          ),
-                          child: Text(
-                            'LIVE INTERAKTIF',
-                            style: AppText.labelSm.copyWith(
-                              color: AppColors.white,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-                    Text(title, style: AppText.headlineXl),
-                    const SizedBox(height: 24),
-                    NeoBox(
-                      shadowOffset: 4,
-                      child: Row(
+              CenteredMaxWidth(
+                maxWidth: 900,
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.only(
+                    left: 16,
+                    right: 16,
+                    top: 8,
+                    bottom: 100,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
                         children: [
-                          UserAvatar(
-                            name: tutorName,
-                            avatarUrl: tutor['avatar_url'] as String?,
-                            size: 60,
-                            circle: false,
-                          ),
-                          const SizedBox(width: 16),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(tutorName, style: AppText.headlineMd),
-                                Text(
-                                  tutorBio,
-                                  style: AppText.bodySm.copyWith(
-                                    color: AppColors.black,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                                const SizedBox(height: 4),
-                                Row(
-                                  children: [
-                                    const Icon(
-                                      Icons.star,
-                                      size: 16,
-                                      color: Colors.amber,
-                                    ),
-                                    const SizedBox(width: 4),
-                                    Text(
-                                      rating.toStringAsFixed(1),
-                                      style: AppText.labelSm,
-                                    ),
-                                  ],
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.secondary,
+                              border: Border.all(
+                                color: AppColors.black,
+                                width: 2,
+                              ),
+                              boxShadow: const [
+                                BoxShadow(
+                                  color: AppColors.black,
+                                  offset: Offset(2, 2),
                                 ),
                               ],
+                            ),
+                            child: Text(subject, style: AppText.labelSm),
+                          ),
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.primary,
+                              border: Border.all(
+                                color: AppColors.black,
+                                width: 2,
+                              ),
+                              boxShadow: const [
+                                BoxShadow(
+                                  color: AppColors.black,
+                                  offset: Offset(2, 2),
+                                ),
+                              ],
+                            ),
+                            child: Text(
+                              'LIVE INTERAKTIF',
+                              style: AppText.labelSm.copyWith(
+                                color: AppColors.white,
+                              ),
                             ),
                           ),
                         ],
                       ),
-                    ),
-                    if (desc.isNotEmpty) ...[
+                      const SizedBox(height: 16),
+                      Text(title, style: AppText.headlineXl),
                       const SizedBox(height: 24),
-                      Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: AppColors.white,
-                          border: Border.all(color: AppColors.black, width: 2),
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        child: Text(
-                          desc,
-                          style: AppText.bodyMd.copyWith(
-                            fontStyle: FontStyle.italic,
-                            fontWeight: FontWeight.w600,
-                          ),
+                      NeoBox(
+                        shadowOffset: 4,
+                        child: Row(
+                          children: [
+                            UserAvatar(
+                              name: tutorName,
+                              avatarUrl: tutor['avatar_url'] as String?,
+                              size: 60,
+                              circle: false,
+                            ),
+                            const SizedBox(width: 16),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(tutorName, style: AppText.headlineMd),
+                                  Text(
+                                    tutorBio,
+                                    style: AppText.bodySm.copyWith(
+                                      color: AppColors.black,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Row(
+                                    children: [
+                                      const Icon(
+                                        Icons.star,
+                                        size: 16,
+                                        color: Colors.amber,
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Text(
+                                        rating.toStringAsFixed(1),
+                                        style: AppText.labelSm,
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
                         ),
                       ),
+                      if (desc.isNotEmpty) ...[
+                        const SizedBox(height: 24),
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: AppColors.white,
+                            border: Border.all(
+                              color: AppColors.black,
+                              width: 2,
+                            ),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: Text(
+                            desc,
+                            style: AppText.bodyMd.copyWith(
+                              fontStyle: FontStyle.italic,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 24),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _InfoCard(
+                              icon: Icons.calendar_today,
+                              label: 'TANGGAL',
+                              value: dateFormatted,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: _InfoCard(
+                              icon: Icons.schedule,
+                              label: 'JAM TAYANG',
+                              value: timeFormatted,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _InfoCard(
+                              icon: Icons.hourglass_bottom,
+                              label: 'DURASI',
+                              value: '$duration Menit',
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: _InfoCard(
+                              icon: Icons.group,
+                              label: 'SISA KUOTA',
+                              value: '$sisaKuota dari $quota Kursi',
+                              bgColor: isFull
+                                  ? AppColors.alert
+                                  : AppColors.secondary,
+                              valueColor: AppColors.black,
+                            ),
+                          ),
+                        ],
+                      ),
                     ],
-                    const SizedBox(height: 24),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: _InfoCard(
-                            icon: Icons.calendar_today,
-                            label: 'TANGGAL',
-                            value: dateFormatted,
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: _InfoCard(
-                            icon: Icons.schedule,
-                            label: 'JAM TAYANG',
-                            value: timeFormatted,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: _InfoCard(
-                            icon: Icons.hourglass_bottom,
-                            label: 'DURASI',
-                            value: '$duration Menit',
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: _InfoCard(
-                            icon: Icons.group,
-                            label: 'SISA KUOTA',
-                            value: '$sisaKuota dari $quota Kursi',
-                            bgColor: isFull
-                                ? AppColors.alert
-                                : AppColors.secondary,
-                            valueColor: AppColors.black,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
+                  ),
                 ),
               ),
               Positioned(
@@ -350,84 +357,87 @@ class SessionDetailScreen extends ConsumerWidget {
                       top: BorderSide(color: AppColors.black, width: 3),
                     ),
                   ),
-                  child: Row(
-                    children: [
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'HARGA TIKET',
-                            style: AppText.labelSm.copyWith(
-                              color: AppColors.black,
+                  child: CenteredMaxWidth(
+                    maxWidth: 868,
+                    child: Row(
+                      children: [
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'HARGA TIKET',
+                              style: AppText.labelSm.copyWith(
+                                color: AppColors.black,
+                              ),
                             ),
-                          ),
-                          Text(
-                            isFree
-                                ? 'GRATIS'
-                                : 'Rp ${price.toStringAsFixed(0)}',
-                            style: AppText.headlineLg.copyWith(
-                              color: isFree
-                                  ? AppColors.secondary
-                                  : AppColors.black,
+                            Text(
+                              isFree
+                                  ? 'GRATIS'
+                                  : 'Rp ${price.toStringAsFixed(0)}',
+                              style: AppText.headlineLg.copyWith(
+                                color: isFree
+                                    ? AppColors.secondary
+                                    : AppColors.black,
+                              ),
                             ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(width: 24),
-                      Expanded(
-                        child: NeoBox(
-                          color: enrollColor,
-                          shadowOffset: ctaEnabled ? 4 : 0,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 12,
-                          ),
-                          onTap: ctaEnabled
-                              ? () {
-                                  if (canEnroll) {
-                                    context.push('/checkout/$sessionId');
-                                  } else {
-                                    context.push('/pembayaran/$enrollmentId');
+                          ],
+                        ),
+                        const SizedBox(width: 24),
+                        Expanded(
+                          child: NeoBox(
+                            color: enrollColor,
+                            shadowOffset: ctaEnabled ? 4 : 0,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 12,
+                            ),
+                            onTap: ctaEnabled
+                                ? () {
+                                    if (canEnroll) {
+                                      context.push('/checkout/$sessionId');
+                                    } else {
+                                      context.push('/pembayaran/$enrollmentId');
+                                    }
                                   }
-                                }
-                              : null,
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              if (loading)
-                                const SizedBox(
-                                  width: 18,
-                                  height: 18,
-                                  child: CircularProgressIndicator(
-                                    color: AppColors.black,
-                                    strokeWidth: 2,
+                                : null,
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                if (loading)
+                                  const SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(
+                                      color: AppColors.black,
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                else ...[
+                                  Text(
+                                    enrollLabel,
+                                    style: AppText.labelLg.copyWith(
+                                      color: enrollColor == AppColors.primary
+                                          ? AppColors.white
+                                          : AppColors.black,
+                                    ),
                                   ),
-                                )
-                              else ...[
-                                Text(
-                                  enrollLabel,
-                                  style: AppText.labelLg.copyWith(
-                                    color: enrollColor == AppColors.primary
-                                        ? AppColors.white
-                                        : AppColors.black,
-                                  ),
-                                ),
-                                if (canEnroll || canOpenPayment) ...[
-                                  const SizedBox(width: 8),
-                                  Icon(
-                                    isFree ? Icons.bolt : Icons.arrow_forward,
-                                    color: enrollColor == AppColors.primary
-                                        ? AppColors.white
-                                        : AppColors.black,
-                                    size: 18,
-                                  ),
+                                  if (canEnroll || canOpenPayment) ...[
+                                    const SizedBox(width: 8),
+                                    Icon(
+                                      isFree ? Icons.bolt : Icons.arrow_forward,
+                                      color: enrollColor == AppColors.primary
+                                          ? AppColors.white
+                                          : AppColors.black,
+                                      size: 18,
+                                    ),
+                                  ],
                                 ],
                               ],
-                            ],
+                            ),
                           ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),

@@ -8,6 +8,7 @@ import '../../core/network/api_exception.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text_styles.dart';
 import '../../core/theme/neo_box.dart';
+import '../../core/widgets/responsive_content.dart';
 import '../../core/widgets/user_avatar.dart';
 import '../auth/auth_error_mapper.dart';
 import '../auth/auth_provider.dart';
@@ -293,170 +294,173 @@ class _AccountContentState extends ConsumerState<_AccountContent> {
     final email = (ref.watch(currentUserProvider)?['email'] as String?) ?? '';
     final ratingAvg = (widget.profile['rating_avg'] as num?)?.toDouble() ?? 0;
 
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        children: [
-          NeoBox(
-            shadowOffset: 4,
-            child: Column(
-              children: [
-                Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    UserAvatar(
-                      name: name,
-                      avatarUrl: avatarUrl,
-                      size: 80,
-                      shadowOffset: 4,
-                      onTap: _avatarBusy
-                          ? null
-                          : () => _showAvatarOptions(avatarUrl),
+    return CenteredMaxWidth(
+      maxWidth: 720,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          children: [
+            NeoBox(
+              shadowOffset: 4,
+              child: Column(
+                children: [
+                  Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      UserAvatar(
+                        name: name,
+                        avatarUrl: avatarUrl,
+                        size: 80,
+                        shadowOffset: 4,
+                        onTap: _avatarBusy
+                            ? null
+                            : () => _showAvatarOptions(avatarUrl),
+                      ),
+                      if (_avatarBusy)
+                        Container(
+                          width: 80,
+                          height: 80,
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.45),
+                            shape: BoxShape.circle,
+                          ),
+                          alignment: Alignment.center,
+                          child: const SizedBox(
+                            width: 24,
+                            height: 24,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 3,
+                              color: AppColors.white,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  NeoBox(
+                    color: AppColors.white,
+                    shadowOffset: 4,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 8,
                     ),
-                    if (_avatarBusy)
-                      Container(
-                        width: 80,
-                        height: 80,
-                        decoration: BoxDecoration(
-                          color: Colors.black.withValues(alpha: 0.45),
-                          shape: BoxShape.circle,
+                    onTap: _avatarBusy
+                        ? null
+                        : () => _showAvatarOptions(avatarUrl),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.photo_camera_outlined, size: 16),
+                        const SizedBox(width: 8),
+                        Text(
+                          _avatarBusy ? 'MEMPROSES...' : 'UBAH FOTO',
+                          style: AppText.labelMd,
                         ),
-                        alignment: Alignment.center,
-                        child: const SizedBox(
-                          width: 24,
-                          height: 24,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 3,
-                            color: AppColors.white,
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    name.isNotEmpty ? name.toUpperCase() : 'TANPA NAMA',
+                    style: AppText.headlineLg,
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(email, style: AppText.bodyMd),
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: _isTutor ? AppColors.primary : AppColors.secondary,
+                      border: Border.all(color: AppColors.black, width: 2),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                    child: Text(
+                      _isTutor ? 'TUTOR' : 'SISWA',
+                      style: AppText.labelMd.copyWith(color: AppColors.black),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  NeoBox(
+                    color: AppColors.secondary,
+                    shadowOffset: 4,
+                    onTap: _toggling ? null : _toggleTutor,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const Icon(Icons.sync_alt, color: AppColors.black),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            _toggling
+                                ? 'Mengubah...'
+                                : _isTutor
+                                ? 'GANTI KE MODE SISWA'
+                                : 'GANTI KE MODE TUTOR',
+                            style: AppText.labelLg,
                           ),
                         ),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                NeoBox(
-                  color: AppColors.white,
-                  shadowOffset: 4,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 8,
+                      ],
+                    ),
                   ),
-                  onTap: _avatarBusy
-                      ? null
-                      : () => _showAvatarOptions(avatarUrl),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(Icons.photo_camera_outlined, size: 16),
-                      const SizedBox(width: 8),
-                      Text(
-                        _avatarBusy ? 'MEMPROSES...' : 'UBAH FOTO',
-                        style: AppText.labelMd,
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  name.isNotEmpty ? name.toUpperCase() : 'TANPA NAMA',
-                  style: AppText.headlineLg,
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 4),
-                Text(email, style: AppText.bodyMd),
-                const SizedBox(height: 8),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: _isTutor ? AppColors.primary : AppColors.secondary,
-                    border: Border.all(color: AppColors.black, width: 2),
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                  child: Text(
-                    _isTutor ? 'TUTOR' : 'SISWA',
-                    style: AppText.labelMd.copyWith(color: AppColors.black),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                NeoBox(
-                  color: AppColors.secondary,
-                  shadowOffset: 4,
-                  onTap: _toggling ? null : _toggleTutor,
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      const Icon(Icons.sync_alt, color: AppColors.black),
-                      const SizedBox(width: 8),
-                      Flexible(
-                        child: Text(
-                          _toggling
-                              ? 'Mengubah...'
-                              : _isTutor
-                              ? 'GANTI KE MODE SISWA'
-                              : 'GANTI KE MODE TUTOR',
-                          style: AppText.labelLg,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 16),
-          Row(
-            children: [
-              Expanded(
-                child: NeoBox(
-                  shadowOffset: 4,
-                  child: Column(
-                    children: [
-                      Text(
-                        ratingAvg.toStringAsFixed(1),
-                        style: AppText.headlineLg.copyWith(
-                          color: AppColors.primary,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          const Icon(
-                            Icons.star,
-                            color: AppColors.primary,
-                            size: 16,
-                          ),
-                          const SizedBox(width: 4),
-                          Text('RATING', style: AppText.labelSm),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
+                ],
               ),
-            ],
-          ),
-          const SizedBox(height: 32),
-          NeoBox(
-            color: AppColors.white,
-            shadowOffset: 4,
-            onTap: _logout,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
+            ),
+            const SizedBox(height: 16),
+            Row(
               children: [
-                const Icon(Icons.logout, color: AppColors.alert),
-                const SizedBox(width: 8),
-                Text(
-                  'KELUAR DARI AKUN',
-                  style: AppText.labelLg.copyWith(color: AppColors.alert),
+                Expanded(
+                  child: NeoBox(
+                    shadowOffset: 4,
+                    child: Column(
+                      children: [
+                        Text(
+                          ratingAvg.toStringAsFixed(1),
+                          style: AppText.headlineLg.copyWith(
+                            color: AppColors.primary,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            const Icon(
+                              Icons.star,
+                              color: AppColors.primary,
+                              size: 16,
+                            ),
+                            const SizedBox(width: 4),
+                            Text('RATING', style: AppText.labelSm),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
               ],
             ),
-          ),
-        ],
+            const SizedBox(height: 32),
+            NeoBox(
+              color: AppColors.white,
+              shadowOffset: 4,
+              onTap: _logout,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const Icon(Icons.logout, color: AppColors.alert),
+                  const SizedBox(width: 8),
+                  Text(
+                    'KELUAR DARI AKUN',
+                    style: AppText.labelLg.copyWith(color: AppColors.alert),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -466,7 +470,8 @@ enum _AvatarAction { gallery, camera, delete }
 
 Uint8List _preparePickedImage(Uint8List rawBytes) {
   final format = img.findFormatForData(rawBytes);
-  final supported = format == img.ImageFormat.jpg ||
+  final supported =
+      format == img.ImageFormat.jpg ||
       format == img.ImageFormat.png ||
       format == img.ImageFormat.webp;
 
@@ -485,7 +490,8 @@ Uint8List _preparePickedImage(Uint8List rawBytes) {
     );
   }
 
-  final hasOrientation = decoded.exif.imageIfd.hasOrientation &&
+  final hasOrientation =
+      decoded.exif.imageIfd.hasOrientation &&
       decoded.exif.imageIfd.orientation != 1;
   final oriented = hasOrientation ? img.bakeOrientation(decoded) : decoded;
 

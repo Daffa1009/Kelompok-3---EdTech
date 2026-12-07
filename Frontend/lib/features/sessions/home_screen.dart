@@ -5,6 +5,7 @@ import '../../core/network/api_exception.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text_styles.dart';
 import '../../core/theme/neo_box.dart';
+import '../../core/widgets/responsive_content.dart';
 import '../../core/widgets/user_avatar.dart';
 import 'public_sessions_provider.dart';
 
@@ -19,43 +20,48 @@ class HomeScreen extends ConsumerWidget {
     return Scaffold(
       backgroundColor: AppColors.background,
       body: SafeArea(
-        child: CustomScrollView(
-          slivers: [
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    const _SearchBar(),
-                    const SizedBox(height: 16),
-                    const _PromoBanner(),
-                    const SizedBox(height: 24),
-                    const _CategoryFilter(),
-                    const SizedBox(height: 24),
-                    Row(
-                      children: [
-                        Container(
-                          width: 12,
-                          height: 24,
-                          color: AppColors.primary,
-                          margin: const EdgeInsets.only(right: 8),
-                          foregroundDecoration: BoxDecoration(
-                            border: Border.all(
-                              color: AppColors.black,
-                              width: 2,
+        child: CenteredMaxWidth(
+          child: CustomScrollView(
+            slivers: [
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const _SearchBar(),
+                      const SizedBox(height: 16),
+                      const _PromoBanner(),
+                      const SizedBox(height: 24),
+                      const _CategoryFilter(),
+                      const SizedBox(height: 24),
+                      Row(
+                        children: [
+                          Container(
+                            width: 12,
+                            height: 24,
+                            color: AppColors.primary,
+                            margin: const EdgeInsets.only(right: 8),
+                            foregroundDecoration: BoxDecoration(
+                              border: Border.all(
+                                color: AppColors.black,
+                                width: 2,
+                              ),
                             ),
                           ),
-                        ),
-                        Text('SESI LIVE TERPOPULER', style: AppText.headlineMd),
-                      ],
-                    ),
-                  ],
+                          Text(
+                            'SESI LIVE TERPOPULER',
+                            style: AppText.headlineMd,
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ),
-            const _SessionList(),
-          ],
+              const _SessionList(),
+            ],
+          ),
         ),
       ),
     );
@@ -368,15 +374,29 @@ class _SessionList extends ConsumerWidget {
           );
         }
 
+        final columns = appGridColumns(context);
+        final contentWidth = appContentWidth(context);
+        const horizontalPadding = 32.0;
+        const spacing = 16.0;
+        final cardWidth = columns == 1
+            ? contentWidth - horizontalPadding
+            : (contentWidth - horizontalPadding - spacing * (columns - 1)) /
+                  columns;
+
         return SliverPadding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          sliver: SliverList(
-            delegate: SliverChildBuilderDelegate(
-              (context, index) => Padding(
-                padding: const EdgeInsets.only(bottom: 24),
-                child: _PublicSessionCard(session: sessions[index]),
-              ),
-              childCount: sessions.length,
+          sliver: SliverToBoxAdapter(
+            child: Wrap(
+              spacing: spacing,
+              runSpacing: 24,
+              children: sessions
+                  .map(
+                    (session) => SizedBox(
+                      width: cardWidth,
+                      child: _PublicSessionCard(session: session),
+                    ),
+                  )
+                  .toList(growable: false),
             ),
           ),
         );

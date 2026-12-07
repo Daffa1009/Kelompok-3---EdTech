@@ -92,6 +92,17 @@ class MidtransService
         try {
             $result = MidtransTransaction::status($orderId);
         } catch (Throwable $error) {
+            // Midtrans membalas 404 selama transaksi belum diproses (mis. user
+            // belum memilih metode pembayaran di popup Snap). Ini kondisi
+            // normal, bukan kegagalan server, jadi anggap masih pending.
+            if ($this->isTransactionNotFound($error)) {
+                return [
+                    'status_code' => '404',
+                    'order_id' => $orderId,
+                    'transaction_status' => 'pending',
+                ];
+            }
+
             report($error);
 
             throw new ApiException(
@@ -101,7 +112,35 @@ class MidtransService
             );
         }
 
-        return json_decode(json_encode($result), true) ?: [];
+        $data = json_decode(json_encode($result), true) ?: [];
+
+        // Sebagian respons error Midtrans tetap dikembalikan sebagai payload
+        // dengan status_code 404. Perlakukan sama seperti transaksi pending.
+        if ((string) ($data['status_code'] ?? '') === '404') {
+            return [
+                'status_code' => '404',
+                'order_id' => $orderId,
+                'transaction_status' => 'pending',
+            ];
+        }
+
+        return $data;
+    }
+
+    /**
+     * Apakah error berasal dari Midtrans "transaction doesn't exist" (HTTP 404).
+     */
+    private function isTransactionNotFound(Throwable $error): bool
+    {
+        if ((int) $error->getCode() === 404) {
+            return true;
+        }
+
+        $message = strtolower($error->getMessage());
+
+        return str_contains($message, 'http status code: 404')
+            || str_contains($message, "transaction doesn't exist")
+            || str_contains($message, 'transaction not found');
     }
 
     /**

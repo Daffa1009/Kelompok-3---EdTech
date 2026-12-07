@@ -11,6 +11,7 @@ import '../../core/network/api_exception.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text_styles.dart';
 import '../../core/theme/neo_box.dart';
+import '../../core/web/video_playback.dart';
 import '../../core/widgets/user_avatar.dart';
 import 'data/live_class_repository.dart';
 
@@ -45,6 +46,11 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
   int? _localUid;
   bool _isTutor = false;
   bool _localSpeaking = false;
+
+  bool _sidebarOpen = true;
+  int _sidebarTab = 0; // 0 = peserta, 1 = chat
+  final Map<String, VideoViewController> _videoControllers = {};
+  final List<Timer> _videoSyncTimers = [];
 
   bool _handRaised = false;
   bool _handBusy = false;
@@ -138,6 +144,10 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
               }
               _agoraError = null;
             });
+            // Remote track bisa datang sebelum/bersamaan dengan event join.
+            // Pasang ulang listener renderer dan iterasi peserta yang sudah
+            // berada di room.
+            _scheduleRemoteVideoSync();
           },
           onError: (ErrorCodeType err, String msg) {
             debugPrint('[Agora][onError] code=$err ($msg)');
@@ -177,6 +187,8 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
             setState(() {
               _remoteUserFor(remoteUid);
             });
+            unawaited(_ensureRemoteSubscribed(remoteUid));
+            _scheduleRemoteVideoSync();
           },
           onUserOffline:
               (
@@ -191,6 +203,8 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
                 setState(() {
                   _remoteUsers.remove(remoteUid);
                 });
+                // Renderer sengaja tidak dilepas supaya saat peserta masuk
+                // lagi track video langsung menempel ke elemen yang sama.
               },
           onRemoteVideoStateChanged:
               (
@@ -207,11 +221,44 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
                 if (_disposed || !mounted) return;
 
                 final videoOn =
+                    state == RemoteVideoState.remoteVideoStateStarting ||
                     state == RemoteVideoState.remoteVideoStateDecoding ||
                     state == RemoteVideoState.remoteVideoStateFrozen;
 
                 setState(() {
                   _remoteUserFor(remoteUid).videoOn = videoOn;
+                });
+
+                if (videoOn) {
+                  unawaited(_ensureRemoteSubscribed(remoteUid));
+                  _scheduleRemoteVideoSync();
+                }
+              },
+          onUserMuteVideo:
+              (RtcConnection connection, int remoteUid, bool muted) {
+                debugPrint(
+                  '[Agora][onUserMuteVideo] uid=$remoteUid muted=$muted',
+                );
+                if (_disposed || !mounted) return;
+
+                setState(() {
+                  _remoteUserFor(remoteUid).videoOn = !muted;
+                });
+
+                if (!muted) {
+                  unawaited(_ensureRemoteSubscribed(remoteUid));
+                  _scheduleRemoteVideoSync();
+                }
+              },
+          onUserMuteAudio:
+              (RtcConnection connection, int remoteUid, bool muted) {
+                debugPrint(
+                  '[Agora][onUserMuteAudio] uid=$remoteUid muted=$muted',
+                );
+                if (_disposed || !mounted) return;
+
+                setState(() {
+                  _remoteUserFor(remoteUid).audioOn = !muted;
                 });
               },
           onRemoteAudioStateChanged:
@@ -316,6 +363,11 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
   void dispose() {
     _disposed = true;
     _chatPollTimer?.cancel();
+    for (final timer in _videoSyncTimers) {
+      timer.cancel();
+    }
+    _videoSyncTimers.clear();
+    _disposeVideoControllers();
     _disposeAgora();
     _raisedHands.dispose();
     _chatMessages.dispose();
@@ -340,6 +392,11 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
   }
 
   Future<void> _retry() async {
+    for (final timer in _videoSyncTimers) {
+      timer.cancel();
+    }
+    _videoSyncTimers.clear();
+    _disposeVideoControllers();
     await _disposeAgora();
     if (!mounted) return;
 
@@ -390,6 +447,7 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
   }
 
   void _onToggleMute() {
+    ensureWebVideoPlayback();
     if (!_engineReady) return;
 
     setState(() {
@@ -402,6 +460,7 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
   }
 
   void _onToggleCam() {
+    ensureWebVideoPlayback();
     if (!_engineReady) return;
 
     setState(() {
@@ -418,10 +477,93 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
     return _remoteUsers.putIfAbsent(
       uid,
       () => _RemoteUserState(
-        videoOn: uid == _tutor?.id,
+        // Remote yang baru bergabung diasumsikan mengirim kamera. Status
+        // sebenarnya akan dikoreksi oleh event mute/state dari SDK.
+        videoOn: true,
+        // Siswa masuk dengan mic mati, tutor dengan mic menyala.
         audioOn: uid == _tutor?.id,
       ),
     );
+  }
+
+  Future<void> _ensureRemoteSubscribed(int uid) async {
+    if (!_engineReady || uid <= 0) return;
+
+    try {
+      await _engine.muteRemoteVideoStream(uid: uid, mute: false);
+      await _engine.muteRemoteAudioStream(uid: uid, mute: false);
+    } catch (error) {
+      debugPrint('[Agora] gagal subscribe ulang uid=$uid: $error');
+    }
+  }
+
+  /// Pastikan elemen video web benar-benar diputar dan seluruh peserta yang
+  /// sudah ada di room ikut di-subscribe ulang setelah user baru bergabung.
+  void _scheduleRemoteVideoSync() {
+    _videoSyncTimers
+      ..forEach((timer) => timer.cancel())
+      ..clear();
+
+    const delays = [
+      Duration.zero,
+      Duration(milliseconds: 300),
+      Duration(milliseconds: 1000),
+      Duration(milliseconds: 2500),
+    ];
+
+    for (final delay in delays) {
+      _videoSyncTimers.add(
+        Timer(delay, () {
+          if (_disposed || !mounted) return;
+
+          ensureWebVideoPlayback();
+
+          // Iterasi seluruh peserta yang dikenal (bukan hanya yang sudah
+          // memicu event) agar track remote yang datang lebih dulu tetap
+          // ter-subscribe, termasuk saat renderer dipasang sebelum join.
+          final knownUids = <int>{
+            ..._remoteUsers.keys,
+            if (_tutor != null) _tutor!.id,
+            ..._students.map((student) => student.id),
+          }..remove(_localUid);
+
+          for (final uid in knownUids) {
+            if (uid <= 0) continue;
+            unawaited(_ensureRemoteSubscribed(uid));
+          }
+        }),
+      );
+    }
+  }
+
+  VideoViewController _controllerFor(int uid) {
+    final key = uid == 0 ? 'local' : 'remote-$uid';
+
+    return _videoControllers.putIfAbsent(key, () {
+      final canvas = VideoCanvas(
+        uid: uid,
+        // Cover: video memenuhi area panggung tanpa ruang hitam di pinggir.
+        renderMode: RenderModeType.renderModeHidden,
+      );
+
+      if (uid == 0) {
+        return VideoViewController(rtcEngine: _engine, canvas: canvas);
+      }
+
+      return VideoViewController.remote(
+        rtcEngine: _engine,
+        canvas: canvas,
+        connection: RtcConnection(channelId: _channelName),
+      );
+    });
+  }
+
+  void _disposeVideoControllers() {
+    final controllers = _videoControllers.values.toList(growable: false);
+    _videoControllers.clear();
+    for (final controller in controllers) {
+      unawaited(controller.dispose());
+    }
   }
 
   void _handleAudioVolume(List<AudioVolumeInfo> speakers) {
@@ -532,8 +674,7 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
           localId: message.id,
           senderUid: message.userId,
           senderName: message.userId == _localUid ? 'Kamu' : message.name,
-          senderAvatarUrl:
-              message.avatarUrl ?? _avatarUrlFor(message.userId),
+          senderAvatarUrl: message.avatarUrl ?? _avatarUrlFor(message.userId),
           text: message.body,
           sentAt: message.createdAt.toLocal(),
         ),
@@ -776,6 +917,16 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
   }
 
   Future<void> _openChat() async {
+    if (MediaQuery.sizeOf(context).width >= 900) {
+      setState(() {
+        _sidebarOpen = true;
+        _sidebarTab = 1;
+        _chatOpen = true;
+        _unreadChat = 0;
+      });
+      return;
+    }
+
     setState(() {
       _chatOpen = true;
       _unreadChat = 0;
@@ -801,6 +952,30 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
       _chatOpen = false;
     });
     _scheduleChatPoll(Duration.zero);
+  }
+
+  void _toggleSidebar() {
+    setState(() {
+      _sidebarOpen = !_sidebarOpen;
+      if (!_sidebarOpen) {
+        _chatOpen = false;
+      } else if (_sidebarTab == 1) {
+        _chatOpen = true;
+      }
+    });
+  }
+
+  void _selectSidebarTab(int tab) {
+    setState(() {
+      _sidebarTab = tab;
+      _chatOpen = tab == 1;
+      if (tab == 1) {
+        _unreadChat = 0;
+      }
+    });
+    if (tab == 1) {
+      _scheduleChatPoll(Duration.zero);
+    }
   }
 
   bool get _tutorJoined {
@@ -839,14 +1014,13 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
 
   List<LiveParticipant> _tileParticipants() {
     final localUid = _localUid;
-    final tutor = _tutor;
-    if (localUid == null || tutor == null) return const [];
+    if (localUid == null || _tutor == null) return const [];
 
     final result = <LiveParticipant>[];
 
-    if (_isTutor) {
-      result.add(tutor);
-    } else {
+    // Tutor selalu tampil di panggung, jadi tidak diulang di daftar tile
+    // supaya satu renderer video tidak terpasang dua kali.
+    if (!_isTutor) {
       result.add(
         _students.firstWhere(
           (student) => student.id == localUid,
@@ -857,9 +1031,9 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
 
     for (final student in _students) {
       if (student.id == localUid) continue;
-      if (_remoteUsers.containsKey(student.id)) {
-        result.add(student);
-      }
+      // Tetap tampilkan semua peserta agar renderer remote sudah terpasang
+      // sebelum track video mereka datang (menghindari race condition).
+      result.add(student);
     }
 
     return result.take(8).toList(growable: false);
@@ -899,25 +1073,20 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
             ? _buildLoadingState()
             : LayoutBuilder(
                 builder: (context, constraints) {
-                  final isWide = constraints.maxWidth >= 700;
+                  final isWide = constraints.maxWidth >= 900;
 
-                  return Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      children: [
-                        _buildTopBar(),
-                        if (_agoraError != null) ...[
-                          const SizedBox(height: 8),
-                          _buildAgoraErrorBanner(),
-                        ],
-                        const SizedBox(height: 16),
-                        Expanded(
-                          child: isWide ? _buildWideBody() : _buildNarrowBody(),
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(child: _buildStageArea(wide: isWide)),
+                      if (isWide && _sidebarOpen) ...[
+                        const SizedBox(width: 12),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(0, 12, 12, 12),
+                          child: SizedBox(width: 320, child: _buildSidebar()),
                         ),
-                        const SizedBox(height: 16),
-                        _buildControls(),
                       ],
-                    ),
+                    ],
                   );
                 },
               ),
@@ -925,11 +1094,208 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
     );
   }
 
-  Widget _buildTopBar() {
+  Widget _buildStageArea({required bool wide}) {
+    final tutor = _tutor;
+    final tiles = _tileParticipants();
+    final speaking = _tutorSpeaking;
+
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: (_) {
+        // Retry autoplay video web setelah interaksi pengguna.
+        ensureWebVideoPlayback();
+      },
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          Positioned.fill(child: _buildStage()),
+          Positioned(
+            top: 12,
+            left: 12,
+            right: 12,
+            child: Column(
+              children: [
+                _buildTopBar(wide: wide),
+                if (_agoraError != null) ...[
+                  const SizedBox(height: 8),
+                  _buildAgoraErrorBanner(),
+                ],
+              ],
+            ),
+          ),
+          if (tutor != null)
+            Positioned(
+              left: 12,
+              right: 12,
+              bottom: 96,
+              child: Row(
+                children: [
+                  Flexible(
+                    child: _nameBadge(tutor.name, audioOn: _tutorAudioOn),
+                  ),
+                  if (speaking) ...[
+                    const SizedBox(width: 8),
+                    _badge('BICARA', color: AppColors.success),
+                  ],
+                ],
+              ),
+            ),
+          if (!wide && tiles.isNotEmpty)
+            Positioned(
+              left: 12,
+              right: 12,
+              bottom: 156,
+              child: SizedBox(height: 76, child: _buildMiniTileStrip(tiles)),
+            ),
+          Positioned(
+            left: 12,
+            right: 12,
+            bottom: 12,
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 480),
+                child: _buildControls(),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSidebar() {
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.white,
+        border: Border.all(color: AppColors.black, width: 3),
+        borderRadius: BorderRadius.circular(4),
+        boxShadow: const [
+          BoxShadow(color: AppColors.black, offset: Offset(4, 4)),
+        ],
+      ),
+      child: Column(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: const BoxDecoration(
+              border: Border(
+                bottom: BorderSide(color: AppColors.black, width: 3),
+              ),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: _sidebarTabButton(
+                    label: 'PESERTA',
+                    icon: Icons.group,
+                    index: 0,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _sidebarTabButton(
+                    label: 'CHAT',
+                    icon: Icons.chat,
+                    index: 1,
+                    badgeCount: _chatOpen ? 0 : _unreadChat,
+                  ),
+                ),
+                const SizedBox(width: 4),
+                IconButton(
+                  tooltip: 'Tutup panel',
+                  onPressed: _toggleSidebar,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(
+                    minWidth: 32,
+                    minHeight: 32,
+                  ),
+                  icon: const Icon(Icons.chevron_right),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: _sidebarTab == 0
+                  ? _buildParticipantPanelBody(showHeader: false)
+                  : _ChatConversation(
+                      messages: _chatMessages,
+                      localUid: _localUid,
+                      onSend: _sendChat,
+                      onRetry: _retryChat,
+                    ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _sidebarTabButton({
+    required String label,
+    required IconData icon,
+    required int index,
+    int badgeCount = 0,
+  }) {
+    final active = _sidebarTab == index;
+
+    return GestureDetector(
+      onTap: () => _selectSidebarTab(index),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+        decoration: BoxDecoration(
+          color: active ? AppColors.primary : AppColors.white,
+          border: Border.all(color: AppColors.black, width: 2),
+          borderRadius: BorderRadius.circular(4),
+          boxShadow: active
+              ? const [BoxShadow(color: AppColors.black, offset: Offset(2, 2))]
+              : null,
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              icon,
+              size: 14,
+              color: active ? AppColors.white : AppColors.black,
+            ),
+            const SizedBox(width: 4),
+            Text(
+              label,
+              style: AppText.labelSm.copyWith(
+                color: active ? AppColors.white : AppColors.black,
+              ),
+            ),
+            if (badgeCount > 0) ...[
+              const SizedBox(width: 4),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                decoration: BoxDecoration(
+                  color: AppColors.alert,
+                  border: Border.all(color: AppColors.black, width: 1),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  badgeCount > 99 ? '99+' : '$badgeCount',
+                  style: AppText.labelSm.copyWith(
+                    color: AppColors.white,
+                    fontSize: 8,
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTopBar({required bool wide}) {
     final total = (_tutor == null ? 0 : 1) + _students.length;
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       decoration: BoxDecoration(
         color: AppColors.white,
         border: Border.all(color: AppColors.black, width: 3),
@@ -940,6 +1306,19 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
       ),
       child: Row(
         children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: BoxDecoration(
+              color: AppColors.primary,
+              border: Border.all(color: AppColors.black, width: 2),
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: Text(
+              'AJARIN.ID',
+              style: AppText.labelSm.copyWith(color: AppColors.white),
+            ),
+          ),
+          const SizedBox(width: 6),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
             decoration: BoxDecoration(
@@ -958,6 +1337,7 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
               'Kelas Interaktif',
               style: AppText.headlineMd,
               textAlign: TextAlign.center,
+              maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
           ),
@@ -985,16 +1365,38 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
           ],
           const SizedBox(width: 8),
           GestureDetector(
-            onTap: _showParticipantsSheet,
+            onTap: () {
+              if (wide) {
+                _selectSidebarTab(0);
+                if (!_sidebarOpen) {
+                  setState(() => _sidebarOpen = true);
+                }
+              } else {
+                _showParticipantsSheet();
+              }
+            },
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(Icons.group, color: AppColors.black),
+                const Icon(Icons.group, color: AppColors.black, size: 20),
                 const SizedBox(width: 4),
                 Text('$total', style: AppText.labelMd),
               ],
             ),
           ),
+          if (wide) ...[
+            const SizedBox(width: 4),
+            IconButton(
+              tooltip: _sidebarOpen ? 'Sembunyikan panel' : 'Tampilkan panel',
+              onPressed: _toggleSidebar,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+              icon: Icon(
+                _sidebarOpen ? Icons.chevron_right : Icons.chevron_left,
+                color: AppColors.black,
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -1037,83 +1439,55 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
     );
   }
 
-  Widget _buildWideBody() {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Expanded(flex: 3, child: Center(child: _buildStage())),
-        const SizedBox(width: 16),
-        SizedBox(width: 280, child: _buildParticipantPanel()),
-      ],
-    );
-  }
-
-  Widget _buildNarrowBody() {
-    final tiles = _tileParticipants();
-
-    return Column(
-      children: [
-        Expanded(child: Center(child: _buildStage())),
-        if (tiles.isNotEmpty) ...[
-          const SizedBox(height: 16),
-          SizedBox(height: 112, child: _buildTileStrip(tiles)),
-        ],
-      ],
-    );
-  }
-
   Widget _buildStage() {
     final tutor = _tutor;
     if (tutor == null) {
-      return const SizedBox.shrink();
+      return const ColoredBox(color: AppColors.black);
     }
 
+    final tutorUid = _isTutor ? 0 : tutor.id;
     final tutorJoined = _tutorJoined;
     final videoOn = _tutorVideoOn;
     final speaking = _tutorSpeaking;
 
-    return AspectRatio(
-      aspectRatio: 16 / 9,
-      child: Container(
-        decoration: BoxDecoration(
-          color: AppColors.black,
-          border: Border.all(
-            color: speaking ? AppColors.success : AppColors.black,
-            width: 4,
-          ),
-          borderRadius: BorderRadius.circular(4),
-          boxShadow: const [
-            BoxShadow(color: AppColors.black, offset: Offset(6, 6)),
-          ],
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.black,
+        border: Border.all(
+          color: speaking ? AppColors.success : AppColors.black,
+          width: 4,
         ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(4),
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              if (tutorJoined && videoOn)
-                _buildVideoView(uid: _isTutor ? 0 : tutor.id, fit: true)
-              else
-                _buildStagePlaceholder(tutor, tutorJoined: tutorJoined),
-              Positioned(top: 16, left: 16, child: _badge('AJARIN.ID')),
-              Positioned(
-                left: 16,
-                right: 16,
-                bottom: 16,
-                child: Row(
-                  children: [
-                    Flexible(
-                      child: _nameBadge(tutor.name, audioOn: _tutorAudioOn),
+      ),
+      child: ClipRect(
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            // Renderer video tutor selalu dipasang lebih dulu supaya track
+            // remote yang datang belakangan (khususnya di web) langsung
+            // menempel ke elemen video tanpa perlu rebuild.
+            _buildVideoView(uid: tutorUid),
+            if (!tutorJoined || !videoOn)
+              _buildStagePlaceholder(tutor, tutorJoined: tutorJoined),
+            // Gradasi tipis agar kontrol dan label tetap terbaca di atas
+            // video yang terang.
+            const Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              height: 180,
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [Colors.transparent, Color(0x99000000)],
                     ),
-                    if (speaking) ...[
-                      const SizedBox(width: 8),
-                      _badge('BICARA', color: AppColors.success),
-                    ],
-                  ],
+                  ),
                 ),
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
@@ -1170,7 +1544,7 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
     );
   }
 
-  Widget _buildTileStrip(List<LiveParticipant> participants) {
+  Widget _buildMiniTileStrip(List<LiveParticipant> participants) {
     return ListView.separated(
       scrollDirection: Axis.horizontal,
       padding: const EdgeInsets.only(right: 8, bottom: 4),
@@ -1178,30 +1552,26 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
       separatorBuilder: (_, _) => const SizedBox(width: 8),
       itemBuilder: (context, index) {
         return SizedBox(
-          width: 112,
-          child: _buildParticipantTile(participants[index]),
+          width: 104,
+          child: _buildParticipantTile(participants[index], compact: true),
         );
       },
     );
   }
 
-  Widget _buildParticipantPanel() {
+  Widget _buildParticipantPanelBody({
+    bool showHeader = true,
+    bool showVideoTiles = true,
+  }) {
     final participants = _allParticipants();
-    final tiles = _tileParticipants();
+    final tiles = showVideoTiles
+        ? _tileParticipants()
+        : const <LiveParticipant>[];
 
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: AppColors.white,
-        border: Border.all(color: AppColors.black, width: 3),
-        borderRadius: BorderRadius.circular(4),
-        boxShadow: const [
-          BoxShadow(color: AppColors.black, offset: Offset(4, 4)),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (showHeader)
           Row(
             children: [
               Text('PESERTA', style: AppText.labelLg),
@@ -1209,64 +1579,69 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
               _badge('${participants.length}', color: AppColors.secondary),
             ],
           ),
-          ValueListenableBuilder<Set<int>>(
-            valueListenable: _raisedHands,
-            builder: (context, raised, _) {
-              if (raised.isEmpty) return const SizedBox.shrink();
+        ValueListenableBuilder<Set<int>>(
+          valueListenable: _raisedHands,
+          builder: (context, raised, _) {
+            if (raised.isEmpty) return const SizedBox.shrink();
 
-              return Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: _buildRaisedHandsBox(raised),
-              );
-            },
-          ),
-          const SizedBox(height: 8),
-          Expanded(
-            child: ListView(
-              padding: EdgeInsets.zero,
-              children: [
-                if (tiles.isNotEmpty) ...[
-                  LayoutBuilder(
-                    builder: (context, constraints) {
-                      final width = (constraints.maxWidth - 8) / 2;
+            return Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: _buildRaisedHandsBox(raised),
+            );
+          },
+        ),
+        const SizedBox(height: 8),
+        Expanded(
+          child: ListView(
+            padding: EdgeInsets.zero,
+            children: [
+              if (tiles.isNotEmpty) ...[
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final width = (constraints.maxWidth - 8) / 2;
 
-                      return Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: tiles
-                            .map(
-                              (participant) => SizedBox(
-                                width: width,
-                                height: width * 0.86,
-                                child: _buildParticipantTile(participant),
-                              ),
-                            )
-                            .toList(),
-                      );
-                    },
-                  ),
-                  const SizedBox(height: 16),
-                ],
-                Text('DAFTAR PESERTA', style: AppText.labelMd),
-                const SizedBox(height: 4),
-                ...participants.map(_buildParticipantRow),
+                    return Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: tiles
+                          .map(
+                            (participant) => SizedBox(
+                              width: width,
+                              height: width * 0.86,
+                              child: _buildParticipantTile(participant),
+                            ),
+                          )
+                          .toList(),
+                    );
+                  },
+                ),
+                const SizedBox(height: 16),
               ],
-            ),
+              Text('DAFTAR PESERTA', style: AppText.labelMd),
+              const SizedBox(height: 4),
+              ...participants.map(_buildParticipantRow),
+            ],
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 
-  Widget _buildParticipantTile(LiveParticipant participant) {
+  Widget _buildParticipantTile(
+    LiveParticipant participant, {
+    bool compact = false,
+  }) {
     final state = _stateFor(participant.id);
     final isSelf = participant.id == _localUid;
-    final canRenderVideo =
-        state.joined && state.videoOn && !(isSelf && _isTutor);
+    final uid = isSelf ? 0 : participant.id;
+    final showVideo = state.joined && state.videoOn;
+    final handRaised = _raisedHands.value.contains(participant.id);
+    final name = isSelf ? 'Kamu' : participant.name;
 
     return Container(
+      key: ValueKey('participant-tile-${participant.id}'),
       decoration: BoxDecoration(
-        color: AppColors.white,
+        color: AppColors.black,
         border: Border.all(
           color: state.speaking ? AppColors.success : AppColors.black,
           width: state.speaking ? 3 : 2,
@@ -1278,55 +1653,48 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(2),
-        child: Column(
+        child: Stack(
+          fit: StackFit.expand,
           children: [
-            Expanded(
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  if (canRenderVideo)
-                    _buildVideoView(
-                      uid: isSelf ? 0 : participant.id,
-                      fit: false,
-                    )
-                  else
-                    _buildTileAvatar(participant),
-                  Positioned(
-                    top: 4,
-                    right: 4,
-                    child: _statusBadge(
-                      icon: state.audioOn ? Icons.mic : Icons.mic_off,
-                      active: state.audioOn,
-                    ),
-                  ),
-                  if (_raisedHands.value.contains(participant.id))
-                    Positioned(
-                      top: 4,
-                      left: 4,
-                      child: _statusBadge(
-                        icon: Icons.pan_tool,
-                        active: true,
-                        color: AppColors.success,
-                      ),
-                    ),
-                ],
+            // Renderer selalu terpasang, avatar hanya menutupi sampai track
+            // video benar-benar tersedia.
+            _buildVideoView(uid: uid),
+            if (!showVideo) _buildTileAvatar(participant, compact: compact),
+            Positioned(
+              top: 4,
+              right: 4,
+              child: _statusBadge(
+                icon: state.audioOn ? Icons.mic : Icons.mic_off,
+                active: state.audioOn,
               ),
             ),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              decoration: const BoxDecoration(
-                color: AppColors.white,
-                border: Border(
-                  top: BorderSide(color: AppColors.black, width: 2),
+            if (handRaised)
+              Positioned(
+                top: 4,
+                left: 4,
+                child: _statusBadge(
+                  icon: Icons.pan_tool,
+                  active: true,
+                  color: AppColors.success,
                 ),
               ),
-              child: Text(
-                isSelf ? 'Kamu' : participant.name,
-                style: AppText.labelSm,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.center,
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: Container(
+                padding: EdgeInsets.symmetric(
+                  horizontal: compact ? 6 : 8,
+                  vertical: compact ? 3 : 4,
+                ),
+                color: AppColors.white,
+                child: Text(
+                  name,
+                  style: AppText.labelSm.copyWith(fontSize: compact ? 9 : 10),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                ),
               ),
             ),
           ],
@@ -1335,14 +1703,14 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
     );
   }
 
-  Widget _buildTileAvatar(LiveParticipant participant) {
+  Widget _buildTileAvatar(LiveParticipant participant, {bool compact = false}) {
     return Container(
       color: AppColors.secondary,
       child: Center(
         child: UserAvatar(
           name: participant.name,
           avatarUrl: participant.avatarUrl,
-          size: 40,
+          size: compact ? 32 : 40,
           backgroundColor: AppColors.white,
           textColor: AppColors.black,
         ),
@@ -1515,28 +1883,21 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
     );
   }
 
-  Widget _buildVideoView({required int uid, required bool fit}) {
-    final canvas = VideoCanvas(
-      uid: uid,
-      renderMode: fit
-          ? RenderModeType.renderModeFit
-          : RenderModeType.renderModeHidden,
-    );
-
-    if (uid == 0) {
-      return AgoraVideoView(
-        key: ValueKey('agora-local-${fit ? 'fit' : 'hidden'}'),
-        controller: VideoViewController(rtcEngine: _engine, canvas: canvas),
-      );
-    }
+  Widget _buildVideoView({required int uid}) {
+    // Elemen <video> baru dibuat setelah frame ini. Pastikan autoplay
+    // dipanggil lagi begitu elemennya benar-benar ada di DOM.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      ensureWebVideoPlayback();
+    });
 
     return AgoraVideoView(
-      key: ValueKey('agora-remote-$uid-${fit ? 'fit' : 'hidden'}'),
-      controller: VideoViewController.remote(
-        rtcEngine: _engine,
-        canvas: canvas,
-        connection: RtcConnection(channelId: _channelName),
+      // Key stabil per uid + channel supaya Flutter Web tidak membongkar
+      // pasang elemen video setiap kali rebuild.
+      key: ValueKey(
+        'agora-${uid == 0 ? 'local' : 'remote-$uid'}-${_channelName ?? ''}',
       ),
+      controller: _controllerFor(uid),
     );
   }
 
@@ -1605,59 +1966,47 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
   }
 
   void _showParticipantsSheet() {
-    final participants = _allParticipants();
-
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (sheetContext) {
-        return ValueListenableBuilder<Set<int>>(
-          valueListenable: _raisedHands,
-          builder: (context, raised, _) {
-            return SafeArea(
-              child: Container(
-                height: MediaQuery.of(sheetContext).size.height * 0.6,
-                margin: const EdgeInsets.all(16),
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: AppColors.white,
-                  border: Border.all(color: AppColors.black, width: 4),
-                  borderRadius: BorderRadius.circular(4),
-                  boxShadow: const [
-                    BoxShadow(color: AppColors.black, offset: Offset(6, 6)),
-                  ],
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+        return SafeArea(
+          child: Container(
+            height: MediaQuery.of(sheetContext).size.height * 0.72,
+            margin: const EdgeInsets.all(16),
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: AppColors.white,
+              border: Border.all(color: AppColors.black, width: 4),
+              borderRadius: BorderRadius.circular(4),
+              boxShadow: const [
+                BoxShadow(color: AppColors.black, offset: Offset(6, 6)),
+              ],
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
                   children: [
-                    Row(
-                      children: [
-                        Text('PESERTA', style: AppText.headlineMd),
-                        const Spacer(),
-                        GestureDetector(
-                          onTap: () => Navigator.of(sheetContext).pop(),
-                          child: const Icon(Icons.close),
-                        ),
-                      ],
-                    ),
-                    if (raised.isNotEmpty) ...[
-                      const SizedBox(height: 8),
-                      _buildRaisedHandsBox(raised),
-                    ],
-                    const SizedBox(height: 16),
-                    Expanded(
-                      child: ListView(
-                        children: participants
-                            .map(_buildParticipantRow)
-                            .toList(growable: false),
-                      ),
+                    Text('PESERTA', style: AppText.headlineMd),
+                    const Spacer(),
+                    GestureDetector(
+                      onTap: () => Navigator.of(sheetContext).pop(),
+                      child: const Icon(Icons.close),
                     ),
                   ],
                 ),
-              ),
-            );
-          },
+                const SizedBox(height: 12),
+                Expanded(
+                  child: _buildParticipantPanelBody(
+                    showHeader: false,
+                    showVideoTiles: false,
+                  ),
+                ),
+              ],
+            ),
+          ),
         );
       },
     );
@@ -1860,7 +2209,7 @@ class _ChatMessage {
   }
 }
 
-class _ChatSheet extends StatefulWidget {
+class _ChatSheet extends StatelessWidget {
   final ValueNotifier<List<_ChatMessage>> messages;
   final int? localUid;
   final Future<String?> Function(String text) onSend;
@@ -1874,10 +2223,72 @@ class _ChatSheet extends StatefulWidget {
   });
 
   @override
-  State<_ChatSheet> createState() => _ChatSheetState();
+  Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
+
+    return Padding(
+      padding: EdgeInsets.only(bottom: media.viewInsets.bottom),
+      child: SafeArea(
+        child: Container(
+          height: (media.size.height - media.viewInsets.bottom) * 0.7,
+          margin: const EdgeInsets.all(16),
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: AppColors.white,
+            border: Border.all(color: AppColors.black, width: 4),
+            borderRadius: BorderRadius.circular(4),
+            boxShadow: const [
+              BoxShadow(color: AppColors.black, offset: Offset(6, 6)),
+            ],
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Text('CHAT KELAS', style: AppText.headlineMd),
+                  const Spacer(),
+                  GestureDetector(
+                    onTap: () => Navigator.of(context).pop(),
+                    child: const Icon(Icons.close),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Expanded(
+                child: _ChatConversation(
+                  messages: messages,
+                  localUid: localUid,
+                  onSend: onSend,
+                  onRetry: onRetry,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
-class _ChatSheetState extends State<_ChatSheet> {
+class _ChatConversation extends StatefulWidget {
+  final ValueNotifier<List<_ChatMessage>> messages;
+  final int? localUid;
+  final Future<String?> Function(String text) onSend;
+  final void Function(_ChatMessage message) onRetry;
+
+  const _ChatConversation({
+    required this.messages,
+    required this.localUid,
+    required this.onSend,
+    required this.onRetry,
+  });
+
+  @override
+  State<_ChatConversation> createState() => _ChatConversationState();
+}
+
+class _ChatConversationState extends State<_ChatConversation> {
   final TextEditingController _controller = TextEditingController();
   final ScrollController _scrollController = ScrollController();
   bool _sending = false;
@@ -1936,136 +2347,93 @@ class _ChatSheetState extends State<_ChatSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final media = MediaQuery.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(
+          child: ValueListenableBuilder<List<_ChatMessage>>(
+            valueListenable: widget.messages,
+            builder: (context, messages, _) {
+              if (messages.isEmpty) {
+                return Center(
+                  child: Text(
+                    'Belum ada pesan. Mulai percakapan dengan tutor '
+                    'atau peserta lain.',
+                    style: AppText.bodySm,
+                    textAlign: TextAlign.center,
+                  ),
+                );
+              }
 
-    return Padding(
-      padding: EdgeInsets.only(bottom: media.viewInsets.bottom),
-      child: SafeArea(
-        child: Container(
-          height: (media.size.height - media.viewInsets.bottom) * 0.7,
-          margin: const EdgeInsets.all(16),
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: AppColors.white,
-            border: Border.all(color: AppColors.black, width: 4),
-            borderRadius: BorderRadius.circular(4),
-            boxShadow: const [
-              BoxShadow(color: AppColors.black, offset: Offset(6, 6)),
-            ],
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  Text('CHAT KELAS', style: AppText.headlineMd),
-                  const Spacer(),
-                  GestureDetector(
-                    onTap: () => Navigator.of(context).pop(),
-                    child: const Icon(Icons.close),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Expanded(
-                child: ValueListenableBuilder<List<_ChatMessage>>(
-                  valueListenable: widget.messages,
-                  builder: (context, messages, _) {
-                    if (messages.isEmpty) {
-                      return Center(
-                        child: Text(
-                          'Belum ada pesan. Mulai percakapan dengan tutor '
-                          'atau peserta lain.',
-                          style: AppText.bodySm,
-                          textAlign: TextAlign.center,
-                        ),
-                      );
-                    }
-
-                    return ListView.builder(
-                      controller: _scrollController,
-                      itemCount: messages.length,
-                      itemBuilder: (context, index) {
-                        return _buildMessage(messages[index]);
-                      },
-                    );
-                  },
-                ),
-              ),
-              if (_error != null) ...[
-                const SizedBox(height: 8),
-                Text(
-                  _error!,
-                  style: AppText.bodySm.copyWith(color: AppColors.alert),
-                ),
-              ],
-              const SizedBox(height: 8),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Expanded(
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      decoration: BoxDecoration(
-                        color: AppColors.white,
-                        border: Border.all(color: AppColors.black, width: 2),
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                      child: TextField(
-                        controller: _controller,
-                        maxLength: _maxChatLength,
-                        textInputAction: TextInputAction.send,
-                        onSubmitted: (_) => _submit(),
-                        style: AppText.bodyMd,
-                        decoration: InputDecoration(
-                          counterText: '',
-                          hintText: 'Tulis pesan...',
-                          hintStyle: AppText.bodyMd.copyWith(
-                            color: Colors.black54,
-                          ),
-                          border: InputBorder.none,
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  GestureDetector(
-                    onTap: _sending ? null : _submit,
-                    child: Container(
-                      width: 48,
-                      height: 48,
-                      decoration: BoxDecoration(
-                        color: AppColors.primary,
-                        shape: BoxShape.circle,
-                        border: Border.all(color: AppColors.black, width: 3),
-                        boxShadow: const [
-                          BoxShadow(
-                            color: AppColors.black,
-                            offset: Offset(4, 4),
-                          ),
-                        ],
-                      ),
-                      child: _sending
-                          ? const Padding(
-                              padding: EdgeInsets.all(12),
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: AppColors.white,
-                              ),
-                            )
-                          : const Icon(
-                              Icons.send,
-                              color: AppColors.white,
-                              size: 20,
-                            ),
-                    ),
-                  ),
-                ],
-              ),
-            ],
+              return ListView.builder(
+                controller: _scrollController,
+                itemCount: messages.length,
+                itemBuilder: (context, index) {
+                  return _buildMessage(messages[index]);
+                },
+              );
+            },
           ),
         ),
-      ),
+        if (_error != null) ...[
+          const SizedBox(height: 8),
+          Text(_error!, style: AppText.bodySm.copyWith(color: AppColors.alert)),
+        ],
+        const SizedBox(height: 8),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Expanded(
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                decoration: BoxDecoration(
+                  color: AppColors.white,
+                  border: Border.all(color: AppColors.black, width: 2),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: TextField(
+                  controller: _controller,
+                  maxLength: _maxChatLength,
+                  textInputAction: TextInputAction.send,
+                  onSubmitted: (_) => _submit(),
+                  style: AppText.bodyMd,
+                  decoration: InputDecoration(
+                    counterText: '',
+                    hintText: 'Tulis pesan...',
+                    hintStyle: AppText.bodyMd.copyWith(color: Colors.black54),
+                    border: InputBorder.none,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            GestureDetector(
+              onTap: _sending ? null : _submit,
+              child: Container(
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(
+                  color: AppColors.primary,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: AppColors.black, width: 3),
+                  boxShadow: const [
+                    BoxShadow(color: AppColors.black, offset: Offset(4, 4)),
+                  ],
+                ),
+                child: _sending
+                    ? const Padding(
+                        padding: EdgeInsets.all(12),
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: AppColors.white,
+                        ),
+                      )
+                    : const Icon(Icons.send, color: AppColors.white, size: 20),
+              ),
+            ),
+          ],
+        ),
+      ],
     );
   }
 
