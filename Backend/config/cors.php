@@ -12,7 +12,7 @@ return [
     |
     */
 
-    'paths' => ['api/*'],
+    'paths' => ['api/*', 'storage/*'],
 
     'allowed_methods' => ['*'],
 
@@ -27,6 +27,7 @@ return [
     'allowed_origins_patterns' => [
         // Flutter web yang dibuka dari HP lewat IP LAN laptop (port 5000).
         '#^http://(?:localhost|127\.0\.0\.1|192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}):5000$#',
+        '#^http://(?:localhost|127\.0\.0\.1):\d+$#',
     ],
 
     'allowed_headers' => ['*'],

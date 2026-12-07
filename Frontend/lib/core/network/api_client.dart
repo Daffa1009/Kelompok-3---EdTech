@@ -26,9 +26,12 @@ class ApiClient {
                 sendTimeout: const Duration(seconds: 15),
                 receiveTimeout: const Duration(seconds: 20),
                 headers: const {'Accept': 'application/json'},
-                transformer: LenientJsonTransformer(),
               ),
             ) {
+    if (dio == null) {
+      _dio.transformer = LenientJsonTransformer();
+    }
+
     _dio.interceptors.add(
       InterceptorsWrapper(
         onRequest: (options, handler) async {

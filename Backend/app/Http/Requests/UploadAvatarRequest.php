@@ -2,7 +2,10 @@
 
 namespace App\Http\Requests;
 
+use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Validasi file foto profil (avatar) yang diunggah user.
@@ -62,5 +65,39 @@ class UploadAvatarRequest extends FormRequest
             'avatar.max' => 'Ukuran foto maksimal 2 MB.',
             'avatar.dimensions' => 'Dimensi foto minimal 100x100 piksel.',
         ];
+    }
+
+    /**
+     * Beri pesan yang lebih jelas ketika PHP sendiri gagal menerima upload
+     * (mis. folder sementara tidak bisa ditulis), bukan sekadar validasi file.
+     */
+    protected function failedValidation(Validator $validator): void
+    {
+        $uploadError = $this->uploadErrorMessage();
+
+        if ($uploadError !== null) {
+            throw ValidationException::withMessages([
+                'avatar' => [$uploadError],
+            ]);
+        }
+
+        parent::failedValidation($validator);
+    }
+
+    private function uploadErrorMessage(): ?string
+    {
+        $file = $this->file('avatar');
+        $error = $file instanceof UploadedFile ? $file->getError() : null;
+
+        if ($error === null || $error === UPLOAD_ERR_OK) {
+            return null;
+        }
+
+        return match ($error) {
+            UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE => 'Ukuran foto terlalu besar. Maksimal 2 MB.',
+            UPLOAD_ERR_NO_FILE => 'Foto profil wajib dipilih.',
+            UPLOAD_ERR_NO_TMP_DIR, UPLOAD_ERR_CANT_WRITE => 'Server sedang tidak dapat menyimpan foto. Silakan coba lagi nanti.',
+            default => 'Foto profil gagal diunggah. Silakan coba lagi.',
+        };
     }
 }
