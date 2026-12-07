@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use App\Services\RuntimeEnvironment;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\RateLimiter;
@@ -14,7 +15,9 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        // Jaring pengaman terakhir bila config cache basi tidak bisa dihapus
+        // (mis. filesystem read-only): isi kembali config layanan dari env.
+        RuntimeEnvironment::applyConfigFallbacks();
     }
 
     /**

@@ -1,0 +1,15 @@
+# Jangan unggah cache build lokal ke Railway.
+#
+# `config.php` yang dibuat saat environment variable belum tersedia akan
+# membekukan config (Midtrans/Agora kosong -> 503 payment_unavailable /
+# video_unavailable). `packages.php` dan `services.php` juga bisa mereferensi
+# package dev yang tidak terpasang di production.
+bootstrap/cache/*.php
+
+# Jangan pernah unggah file environment lokal; Railway mengelola env sendiri.
+.env
+.env.*
+!.env.example
+
+.phpunit.result.cache
+.phpunit.cache/

@@ -77,6 +77,25 @@ class PaymentTest extends TestCase
         ], $overrides);
     }
 
+    public function test_checkout_tanpa_konfigurasi_midtrans_mengembalikan_payment_unavailable(): void
+    {
+        config(['services.midtrans.server_key' => '']);
+
+        $student = $this->student();
+        $session = ClassSession::factory()->create([
+            'price' => 50000,
+            'start_time' => now()->addDays(2),
+        ]);
+
+        $this->actingAs($student, 'sanctum')
+            ->postJson("/api/class-sessions/{$session->id}/enroll")
+            ->assertStatus(503)
+            ->assertJsonPath('code', 'payment_unavailable');
+
+        $this->assertDatabaseCount('enrollments', 0);
+        $this->assertDatabaseCount('transactions', 0);
+    }
+
     public function test_webhook_menolak_signature_tidak_valid(): void
     {
         [$enrollment, $transaction] = $this->pendingPayment();

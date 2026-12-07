@@ -1,6 +1,7 @@
 <?php
 
 use App\Exceptions\ApiException;
+use App\Services\RuntimeEnvironment;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -8,6 +9,11 @@ use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
+
+// Jalankan sebelum framework memuat konfigurasi, baik lewat FrankenPHP maupun
+// CLI. Lihat App\Services\RuntimeEnvironment untuk detailnya.
+RuntimeEnvironment::syncEnvironment();
+RuntimeEnvironment::forgetStaleConfigCache(dirname(__DIR__).'/bootstrap/cache/config.php');
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
