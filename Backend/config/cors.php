@@ -7,8 +7,8 @@ return [
     | Cross-Origin Resource Sharing (CORS) Configuration
     |--------------------------------------------------------------------------
     |
-    | Flutter web berjalan di localhost:5000 dan memanggil API di localhost:8000.
-    | Autentikasi memakai Bearer token, jadi cookie tidak diperlukan.
+    | Flutter web berjalan di localhost:5000 (atau domain production Vercel)
+    | dan memanggil API backend. Autentikasi memakai Bearer token.
     |
     */
 
@@ -16,10 +16,13 @@ return [
 
     'allowed_methods' => ['*'],
 
-    'allowed_origins' => [
-        'http://localhost:5000',
-        'http://127.0.0.1:5000',
-    ],
+    'allowed_origins' => array_values(array_unique(array_filter(array_merge(
+        [
+            'http://localhost:5000',
+            'http://127.0.0.1:5000',
+        ],
+        array_map('trim', explode(',', (string) env('CORS_ALLOWED_ORIGINS', '')))
+    )))),
 
     'allowed_origins_patterns' => [
         // Flutter web yang dibuka dari HP lewat IP LAN laptop (port 5000).
