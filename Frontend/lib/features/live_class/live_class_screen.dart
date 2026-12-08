@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:agora_rtc_engine/agora_rtc_engine.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -11,12 +12,16 @@ import '../../core/network/api_exception.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text_styles.dart';
 import '../../core/theme/neo_box.dart';
+import '../../core/web/fullscreen.dart';
 import '../../core/web/video_playback.dart';
 import '../../core/widgets/user_avatar.dart';
 import 'data/live_class_repository.dart';
 
 const int _maxChatLength = 200;
 const Duration _chatPollInterval = Duration(seconds: 3);
+const Duration _controlsAutoHideDelay = Duration(seconds: 4);
+const Duration _sessionWarningThreshold = Duration(minutes: 5);
+const int _maxRejoinAttempts = 8;
 
 enum _ChatStatus { sent, pending, failed }
 
@@ -67,6 +72,38 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
   bool _chatOpen = false;
   int _unreadChat = 0;
 
+  // Kontrol yang bisa disembunyikan otomatis.
+  bool _controlsVisible = true;
+  Timer? _controlsHideTimer;
+  bool _participantsSheetOpen = false;
+
+  // Mode fokus + pin peserta ke panggung.
+  bool _focusMode = false;
+  int? _pinnedUid;
+
+  // Perangkat & kualitas koneksi.
+  bool _speakerOn = true;
+  QualityType? _networkQuality;
+  ConnectionStateType? _connectionState;
+  Timer? _rejoinTimer;
+  bool _rejoinInFlight = false;
+  int _rejoinAttempts = 0;
+  bool _reconnecting = false;
+  bool _leaving = false;
+  bool _confirmExitOpen = false;
+
+  // Sisa waktu sesi dari server.
+  DateTime? _sessionEndsAt;
+  Timer? _sessionTimer;
+  bool _sessionWarningShown = false;
+  bool _sessionEndedShown = false;
+
+  bool get _isMobilePlatform =>
+      defaultTargetPlatform == TargetPlatform.android ||
+      defaultTargetPlatform == TargetPlatform.iOS;
+
+  bool get _isDesktopPlatform => !_isMobilePlatform;
+
   @override
   void initState() {
     super.initState();
@@ -112,6 +149,7 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
       _students = credentials.students;
       _localUid = credentials.uid;
       _isTutor = isTutor;
+      _sessionEndsAt = credentials.sessionEndsAt;
 
       // Tutor masuk dengan mic menyala, siswa dengan mic mati.
       // Kamera tetap boleh menyala untuk semua peserta.
@@ -137,12 +175,16 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
             );
             if (_disposed || !mounted) return;
             final localUid = connection.localUid;
+            _rejoinTimer?.cancel();
             setState(() {
               _localUserJoined = true;
               if (localUid != null && localUid > 0) {
                 _localUid = localUid;
               }
               _agoraError = null;
+              _connectionState = ConnectionStateType.connectionStateConnected;
+              _reconnecting = false;
+              _rejoinAttempts = 0;
             });
             // Remote track bisa datang sebelum/bersamaan dengan event join.
             // Pasang ulang listener renderer dan iterasi peserta yang sudah
@@ -294,6 +336,56 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
                 if (_disposed || !mounted) return;
                 _handleAudioVolume(speakers);
               },
+          onNetworkQuality:
+              (
+                RtcConnection connection,
+                int remoteUid,
+                QualityType txQuality,
+                QualityType rxQuality,
+              ) {
+                // remoteUid 0 = kualitas perangkat ini.
+                if (_disposed || !mounted || remoteUid != 0) return;
+
+                final quality = _worseQuality(txQuality, rxQuality);
+                if (quality == _networkQuality) return;
+
+                setState(() {
+                  _networkQuality = quality;
+                });
+              },
+          onConnectionStateChanged:
+              (
+                RtcConnection connection,
+                ConnectionStateType state,
+                ConnectionChangedReasonType reason,
+              ) {
+                debugPrint(
+                  '[Agora][onConnectionStateChanged] state=$state '
+                  'reason=$reason',
+                );
+                if (_disposed || !mounted) return;
+
+                final wasJoined = _localUserJoined;
+                setState(() {
+                  _connectionState = state;
+                  if (state == ConnectionStateType.connectionStateConnected) {
+                    _reconnecting = false;
+                    _rejoinAttempts = 0;
+                  }
+                });
+
+                if (state == ConnectionStateType.connectionStateFailed &&
+                    !_leaving) {
+                  _rejoinTimer?.cancel();
+                  unawaited(_attemptRejoin());
+                } else if (state ==
+                        ConnectionStateType.connectionStateDisconnected &&
+                    wasJoined &&
+                    !_leaving) {
+                  _rejoinTimer?.cancel();
+                  unawaited(_attemptRejoin());
+                }
+              },
           onTokenPrivilegeWillExpire: (RtcConnection connection, String token) {
             debugPrint(
               '[Agora][onTokenPrivilegeWillExpire] '
@@ -341,6 +433,8 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
         _initializing = false;
       });
       _startChatPolling();
+      _startSessionTimer();
+      _scheduleControlsAutoHide();
     } on ApiException catch (error) {
       debugPrint('[Agora] gagal menyiapkan kelas: $error');
       if (_disposed || !mounted) return;
@@ -362,7 +456,12 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
   @override
   void dispose() {
     _disposed = true;
+    _leaving = true;
+    _controlsHideTimer?.cancel();
+    _sessionTimer?.cancel();
+    _rejoinTimer?.cancel();
     _chatPollTimer?.cancel();
+    unawaited(exitWebFullscreen());
     for (final timer in _videoSyncTimers) {
       timer.cancel();
     }
@@ -420,7 +519,21 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
       _lastEventId = 0;
       _unreadChat = 0;
       _chatOpen = false;
+      _focusMode = false;
+      _pinnedUid = null;
+      _networkQuality = null;
+      _connectionState = null;
+      _reconnecting = false;
+      _rejoinAttempts = 0;
+      _speakerOn = true;
+      _sessionEndsAt = null;
+      _sessionWarningShown = false;
+      _sessionEndedShown = false;
+      _controlsVisible = true;
     });
+    _controlsHideTimer?.cancel();
+    _sessionTimer?.cancel();
+    _rejoinTimer?.cancel();
 
     await _initAgora();
   }
@@ -450,6 +563,7 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
     ensureWebVideoPlayback();
     if (!_engineReady) return;
 
+    _revealControls();
     setState(() {
       _muted = !_muted;
       if (_muted) {
@@ -463,14 +577,462 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
     ensureWebVideoPlayback();
     if (!_engineReady) return;
 
+    _revealControls();
     setState(() {
       _camOff = !_camOff;
     });
     _engine.muteLocalVideoStream(_camOff);
   }
 
-  void _onHangup() {
+  Future<void> _onSwitchCamera() async {
+    if (!_engineReady) return;
+    _revealControls();
+
+    try {
+      await _engine.switchCamera();
+    } catch (error) {
+      debugPrint('[Agora] gagal mengganti kamera: $error');
+      _showSnack('Tidak bisa mengganti kamera. Coba lagi.');
+    }
+  }
+
+  Future<void> _onToggleSpeaker() async {
+    if (!_engineReady) return;
+    _revealControls();
+
+    final next = !_speakerOn;
+    setState(() {
+      _speakerOn = next;
+    });
+
+    try {
+      await _engine.setEnableSpeakerphone(next);
+    } catch (error) {
+      debugPrint('[Agora] gagal mengubah speaker: $error');
+      if (!mounted) return;
+      setState(() {
+        _speakerOn = !next;
+      });
+      _showSnack('Tidak bisa mengubah speaker. Coba lagi.');
+    }
+  }
+
+  Future<void> _toggleFullscreen() async {
+    _revealControls();
+
+    if (!isWebFullscreenSupported) {
+      _showSnack('Layar penuh tersedia di versi web.');
+      return;
+    }
+
+    await toggleWebFullscreen();
+  }
+
+  Future<void> _onHangup() async {
+    if (_confirmExitOpen || _leaving) return;
+
+    _confirmExitOpen = true;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return Dialog(
+          backgroundColor: Colors.transparent,
+          insetPadding: const EdgeInsets.all(16),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 360),
+            child: NeoBox(
+              shadowOffset: 6,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: AppColors.alert,
+                          border: Border.all(color: AppColors.black, width: 2),
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(Icons.call_end, size: 18),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text('KELUAR KELAS?', style: AppText.headlineMd),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    'Video dan suara kamu akan berhenti. Kamu bisa masuk '
+                    'lagi selama waktu sesi masih tersedia.',
+                    style: AppText.bodyMd,
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: NeoBox(
+                          shadowOffset: 4,
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          onTap: () => Navigator.of(dialogContext).pop(false),
+                          child: Center(
+                            child: Text('BATAL', style: AppText.labelLg),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: NeoBox(
+                          color: AppColors.alert,
+                          shadowOffset: 4,
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          onTap: () => Navigator.of(dialogContext).pop(true),
+                          child: Center(
+                            child: Text(
+                              'KELUAR',
+                              style: AppText.labelLg.copyWith(
+                                color: AppColors.white,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+
+    _confirmExitOpen = false;
+
+    if (confirmed != true || !mounted) return;
+
+    _leaving = true;
+    await exitWebFullscreen();
+    if (!mounted) return;
     context.pop();
+  }
+
+  bool get _wideLayout {
+    if (!mounted) return false;
+    return MediaQuery.sizeOf(context).width >= 900;
+  }
+
+  bool get _panelOpen =>
+      _wideLayout ? _sidebarOpen : (_chatOpen || _participantsSheetOpen);
+
+  bool get _showReconnectBanner =>
+      _reconnecting ||
+      _connectionState == ConnectionStateType.connectionStateReconnecting ||
+      _connectionState == ConnectionStateType.connectionStateFailed;
+
+  void _scheduleControlsAutoHide() {
+    _controlsHideTimer?.cancel();
+
+    if (_disposed || !mounted || _panelOpen) return;
+
+    _controlsHideTimer = Timer(_controlsAutoHideDelay, () {
+      if (_disposed || !mounted || _panelOpen) return;
+      setState(() {
+        _controlsVisible = false;
+      });
+    });
+  }
+
+  void _revealControls() {
+    if (_disposed || !mounted) return;
+
+    if (!_controlsVisible) {
+      setState(() {
+        _controlsVisible = true;
+      });
+    }
+    _scheduleControlsAutoHide();
+  }
+
+  void _refreshAutoHide() {
+    if (_panelOpen) {
+      _controlsHideTimer?.cancel();
+      if (!_controlsVisible && mounted) {
+        setState(() {
+          _controlsVisible = true;
+        });
+      }
+      return;
+    }
+
+    _scheduleControlsAutoHide();
+  }
+
+  void _toggleFocusMode() {
+    _revealControls();
+    setState(() {
+      _focusMode = !_focusMode;
+      if (_focusMode && _wideLayout) {
+        _sidebarOpen = false;
+        _chatOpen = false;
+      }
+    });
+    _refreshAutoHide();
+  }
+
+  void _togglePin(int uid) {
+    _revealControls();
+    setState(() {
+      _pinnedUid = _pinnedUid == uid ? null : uid;
+    });
+  }
+
+  LiveParticipant? get _stageParticipant {
+    final pinned = _pinnedUid;
+    if (pinned == null) return _tutor;
+
+    for (final participant in _allParticipants()) {
+      if (participant.id == pinned) return participant;
+    }
+
+    return _tutor;
+  }
+
+  QualityType _worseQuality(QualityType a, QualityType b) {
+    if (a == QualityType.qualityUnknown) return b;
+    if (b == QualityType.qualityUnknown) return a;
+    return a.index >= b.index ? a : b;
+  }
+
+  void _startSessionTimer() {
+    _sessionTimer?.cancel();
+    if (_sessionEndsAt == null) return;
+
+    _sessionTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      _handleSessionTick();
+    });
+    _handleSessionTick();
+  }
+
+  void _handleSessionTick() {
+    if (_disposed || !mounted) return;
+
+    final endsAt = _sessionEndsAt;
+    if (endsAt == null) return;
+
+    final remaining = endsAt.difference(DateTime.now());
+
+    if (remaining <= Duration.zero) {
+      _sessionTimer?.cancel();
+      if (!_sessionEndedShown) {
+        _sessionEndedShown = true;
+        _showSnack('Waktu sesi telah berakhir.');
+      }
+    } else if (remaining <= _sessionWarningThreshold && !_sessionWarningShown) {
+      _sessionWarningShown = true;
+      _showSnack('Sesi akan berakhir dalam 5 menit.');
+    }
+
+    setState(() {});
+  }
+
+  String _remainingLabel() {
+    final endsAt = _sessionEndsAt;
+    if (endsAt == null) return '--:--';
+
+    final remaining = endsAt.difference(DateTime.now());
+    if (remaining <= Duration.zero) return '00:00';
+
+    final totalSeconds = remaining.inSeconds;
+    final hours = totalSeconds ~/ 3600;
+    final minutes = (totalSeconds % 3600) ~/ 60;
+    final seconds = totalSeconds % 60;
+
+    if (hours > 0) {
+      return '${hours}J ${minutes.toString().padLeft(2, '0')}M';
+    }
+
+    return '${minutes.toString().padLeft(2, '0')}:'
+        '${seconds.toString().padLeft(2, '0')}';
+  }
+
+  bool get _sessionUrgent {
+    final endsAt = _sessionEndsAt;
+    if (endsAt == null) return false;
+    return endsAt.difference(DateTime.now()) <= _sessionWarningThreshold;
+  }
+
+  Future<void> _attemptRejoin() async {
+    if (_disposed ||
+        !mounted ||
+        _leaving ||
+        _initializing ||
+        !_engineReady ||
+        _rejoinInFlight) {
+      return;
+    }
+
+    _rejoinTimer?.cancel();
+    _rejoinInFlight = true;
+
+    if (!_reconnecting && mounted) {
+      setState(() {
+        _reconnecting = true;
+      });
+    }
+
+    final attempt = ++_rejoinAttempts;
+
+    try {
+      // SDK berhenti mencoba setelah state failed. Bersihkan channel dulu
+      // lalu join ulang memakai token baru dari server.
+      try {
+        await _engine.leaveChannel();
+      } catch (error) {
+        debugPrint('[Agora] leaveChannel saat rejoin dilewati: $error');
+      }
+
+      final credentials = await ref
+          .read(liveClassRepositoryProvider)
+          .videoToken(widget.sessionId);
+
+      if (_disposed || !mounted || _leaving || !_engineReady) return;
+
+      _channelName = credentials.channelName;
+      _tutor = credentials.tutor;
+      _students = credentials.students;
+      _sessionEndsAt = credentials.sessionEndsAt ?? _sessionEndsAt;
+      if (!(_sessionTimer?.isActive ?? false)) {
+        _startSessionTimer();
+      }
+
+      await _engine.joinChannel(
+        token: credentials.token,
+        channelId: credentials.channelName,
+        uid: credentials.uid,
+        options: const ChannelMediaOptions(
+          autoSubscribeAudio: true,
+          autoSubscribeVideo: true,
+          publishCameraTrack: true,
+          publishMicrophoneTrack: true,
+        ),
+      );
+
+      _rejoinInFlight = false;
+      _scheduleRemoteVideoSync();
+      return;
+    } catch (error) {
+      debugPrint('[Agora] rejoin otomatis gagal: $error');
+      _rejoinInFlight = false;
+      if (_disposed || !mounted || _leaving) return;
+
+      if (attempt >= _maxRejoinAttempts) {
+        setState(() {
+          _reconnecting = false;
+        });
+        _showSnack('Koneksi terputus. Periksa jaringan lalu coba lagi.');
+        return;
+      }
+
+      final seconds = (1 << attempt).clamp(2, 30);
+      _rejoinTimer = Timer(Duration(seconds: seconds), () {
+        unawaited(_attemptRejoin());
+      });
+    } finally {
+      _rejoinInFlight = false;
+    }
+  }
+
+  Future<void> _retryRejoinNow() async {
+    _rejoinAttempts = 0;
+    _rejoinTimer?.cancel();
+    _rejoinInFlight = false;
+    await _attemptRejoin();
+  }
+
+  bool get _isTyping {
+    final focus = FocusManager.instance.primaryFocus;
+    final focusContext = focus?.context;
+    if (focusContext == null) return false;
+    if (focusContext.widget is EditableText) return true;
+    return focusContext.findAncestorStateOfType<EditableTextState>() != null;
+  }
+
+  KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent || _confirmExitOpen) {
+      return KeyEventResult.ignored;
+    }
+
+    final key = event.logicalKey;
+
+    if (key == LogicalKeyboardKey.escape) {
+      unawaited(_handleEscape());
+      return KeyEventResult.handled;
+    }
+
+    if (_isTyping) return KeyEventResult.ignored;
+
+    final keyboard = HardwareKeyboard.instance;
+    if (keyboard.isControlPressed ||
+        keyboard.isAltPressed ||
+        keyboard.isMetaPressed) {
+      return KeyEventResult.ignored;
+    }
+
+    if (key == LogicalKeyboardKey.keyM) {
+      _onToggleMute();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.keyV) {
+      _onToggleCam();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.keyH) {
+      unawaited(_onToggleHand());
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.keyC) {
+      unawaited(_openChat());
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.keyF) {
+      unawaited(_toggleFullscreen());
+      return KeyEventResult.handled;
+    }
+
+    return KeyEventResult.ignored;
+  }
+
+  Future<void> _handleEscape() async {
+    if (isWebFullscreenActive) {
+      await exitWebFullscreen();
+      return;
+    }
+
+    if (_chatOpen) {
+      if (_wideLayout) {
+        _toggleSidebar();
+      } else {
+        setState(() {
+          _chatOpen = false;
+        });
+        _refreshAutoHide();
+      }
+      return;
+    }
+
+    if (_pinnedUid != null) {
+      setState(() {
+        _pinnedUid = null;
+      });
+      return;
+    }
+
+    if (_wideLayout && _sidebarOpen) {
+      _toggleSidebar();
+    }
   }
 
   _RemoteUserState _remoteUserFor(int uid) {
@@ -823,6 +1385,7 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
   }
 
   Future<void> _onToggleHand() async {
+    _revealControls();
     final localUid = _localUid;
     if (localUid == null || _handBusy) return;
 
@@ -917,13 +1480,16 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
   }
 
   Future<void> _openChat() async {
-    if (MediaQuery.sizeOf(context).width >= 900) {
+    _revealControls();
+
+    if (_wideLayout) {
       setState(() {
         _sidebarOpen = true;
         _sidebarTab = 1;
         _chatOpen = true;
         _unreadChat = 0;
       });
+      _refreshAutoHide();
       return;
     }
 
@@ -931,6 +1497,7 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
       _chatOpen = true;
       _unreadChat = 0;
     });
+    _refreshAutoHide();
 
     await showModalBottomSheet<void>(
       context: context,
@@ -951,6 +1518,7 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
     setState(() {
       _chatOpen = false;
     });
+    _refreshAutoHide();
     _scheduleChatPoll(Duration.zero);
   }
 
@@ -963,6 +1531,7 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
         _chatOpen = true;
       }
     });
+    _refreshAutoHide();
   }
 
   void _selectSidebarTab(int tab) {
@@ -973,37 +1542,10 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
         _unreadChat = 0;
       }
     });
+    _refreshAutoHide();
     if (tab == 1) {
       _scheduleChatPoll(Duration.zero);
     }
-  }
-
-  bool get _tutorJoined {
-    final tutor = _tutor;
-    if (tutor == null) return false;
-    if (_isTutor) return _localUserJoined;
-    return _remoteUsers.containsKey(tutor.id);
-  }
-
-  bool get _tutorVideoOn {
-    final tutor = _tutor;
-    if (tutor == null) return false;
-    if (_isTutor) return !_camOff;
-    return _remoteUsers[tutor.id]?.videoOn ?? false;
-  }
-
-  bool get _tutorAudioOn {
-    final tutor = _tutor;
-    if (tutor == null) return false;
-    if (_isTutor) return !_muted;
-    return _remoteUsers[tutor.id]?.audioOn ?? false;
-  }
-
-  bool get _tutorSpeaking {
-    final tutor = _tutor;
-    if (tutor == null) return false;
-    if (_isTutor) return _localSpeaking;
-    return _remoteUsers[tutor.id]?.speaking ?? false;
   }
 
   List<LiveParticipant> _allParticipants() {
@@ -1012,7 +1554,7 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
     return [tutor, ..._students];
   }
 
-  List<LiveParticipant> _tileParticipants() {
+  List<LiveParticipant> _tileParticipants({bool includeSelf = true}) {
     final localUid = _localUid;
     if (localUid == null || _tutor == null) return const [];
 
@@ -1020,7 +1562,7 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
 
     // Tutor selalu tampil di panggung, jadi tidak diulang di daftar tile
     // supaya satu renderer video tidak terpasang dua kali.
-    if (!_isTutor) {
+    if (includeSelf && !_isTutor) {
       result.add(
         _students.firstWhere(
           (student) => student.id == localUid,
@@ -1064,7 +1606,7 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    final screen = Scaffold(
       backgroundColor: AppColors.black,
       body: SafeArea(
         child: _errorMessage != null
@@ -1092,73 +1634,212 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
               ),
       ),
     );
+
+    if (!_isDesktopPlatform) return screen;
+
+    return Focus(autofocus: true, onKeyEvent: _handleKeyEvent, child: screen);
   }
 
   Widget _buildStageArea({required bool wide}) {
-    final tutor = _tutor;
+    final participant = _stageParticipant;
     final tiles = _tileParticipants();
-    final speaking = _tutorSpeaking;
+    final state = participant == null ? null : _stateFor(participant.id);
+    final speaking = state?.speaking ?? false;
+    final stageIsTutor = participant != null && participant.id == _tutor?.id;
+    final stageIsSelf = participant != null && participant.id == _localUid;
+    final showSelfPreview =
+        wide &&
+        !_focusMode &&
+        !_isTutor &&
+        _localUid != null &&
+        _pinnedUid != _localUid;
 
-    return Listener(
-      behavior: HitTestBehavior.translucent,
-      onPointerDown: (_) {
-        // Retry autoplay video web setelah interaksi pengguna.
-        ensureWebVideoPlayback();
-      },
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          Positioned.fill(child: _buildStage()),
-          Positioned(
-            top: 12,
-            left: 12,
-            right: 12,
-            child: Column(
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final short = constraints.maxHeight < 520;
+
+        return Listener(
+          behavior: HitTestBehavior.translucent,
+          onPointerDown: (_) {
+            // Retry autoplay video web setelah interaksi pengguna.
+            ensureWebVideoPlayback();
+            _revealControls();
+          },
+          child: MouseRegion(
+            onHover: (_) => _revealControls(),
+            child: Stack(
+              fit: StackFit.expand,
               children: [
-                _buildTopBar(wide: wide),
-                if (_agoraError != null) ...[
-                  const SizedBox(height: 8),
-                  _buildAgoraErrorBanner(),
-                ],
+                Positioned.fill(child: _buildStage()),
+                Positioned(
+                  top: 12,
+                  left: 12,
+                  right: 12,
+                  child: Column(
+                    children: [
+                      AnimatedSlide(
+                        offset: _controlsVisible
+                            ? Offset.zero
+                            : const Offset(0, -1.2),
+                        duration: const Duration(milliseconds: 180),
+                        curve: Curves.easeOut,
+                        child: AnimatedOpacity(
+                          opacity: _controlsVisible ? 1 : 0,
+                          duration: const Duration(milliseconds: 180),
+                          child: IgnorePointer(
+                            ignoring: !_controlsVisible,
+                            child: _buildTopBar(wide: wide),
+                          ),
+                        ),
+                      ),
+                      if (_showReconnectBanner) ...[
+                        const SizedBox(height: 8),
+                        _buildReconnectBanner(),
+                      ],
+                      if (_agoraError != null) ...[
+                        const SizedBox(height: 8),
+                        _buildAgoraErrorBanner(),
+                      ],
+                    ],
+                  ),
+                ),
+                AnimatedOpacity(
+                  opacity: _controlsVisible ? 0 : 1,
+                  duration: const Duration(milliseconds: 180),
+                  child: IgnorePointer(
+                    ignoring: _controlsVisible,
+                    child: Align(
+                      alignment: Alignment.topLeft,
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: _buildHiddenStatusIndicator(),
+                      ),
+                    ),
+                  ),
+                ),
+                if (participant != null)
+                  Positioned(
+                    left: 12,
+                    right: 12,
+                    bottom: short ? 76 : 96,
+                    child: Row(
+                      children: [
+                        Flexible(
+                          child: _nameBadge(
+                            stageIsSelf ? 'Kamu' : participant.name,
+                            audioOn: state?.audioOn ?? false,
+                            isTutor: stageIsTutor,
+                            isSelf: stageIsSelf,
+                          ),
+                        ),
+                        if (_pinnedUid != null) ...[
+                          const SizedBox(width: 8),
+                          Tooltip(
+                            message: 'Kembali ke tutor',
+                            child: GestureDetector(
+                              onTap: () => _togglePin(_pinnedUid!),
+                              child: _badge(
+                                'PIN',
+                                color: AppColors.primary,
+                              ),
+                            ),
+                          ),
+                        ],
+                        if (speaking) ...[
+                          const SizedBox(width: 8),
+                          _badge('BICARA', color: AppColors.success),
+                        ],
+                      ],
+                    ),
+                  ),
+                if (showSelfPreview)
+                  Positioned(
+                    top: short ? 66 : 72,
+                    right: 12,
+                    width: short ? 104 : 128,
+                    height: short ? 68 : 84,
+                    child: _buildSelfPreview(),
+                  ),
+                if (!_focusMode && !wide && tiles.isNotEmpty)
+                  Positioned(
+                    left: 12,
+                    right: 12,
+                    bottom: short ? 108 : 148,
+                    child: SizedBox(
+                      height: short ? 64 : 76,
+                      child: _buildMiniTileStrip(tiles),
+                    ),
+                  ),
+                Positioned(
+                  left: 12,
+                  right: 12,
+                  bottom: short ? 8 : 12,
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 620),
+                      child: AnimatedSlide(
+                        offset: _controlsVisible
+                            ? Offset.zero
+                            : const Offset(0, 0.6),
+                        duration: const Duration(milliseconds: 180),
+                        curve: Curves.easeOut,
+                        child: AnimatedOpacity(
+                          opacity: _controlsVisible ? 1 : 0,
+                          duration: const Duration(milliseconds: 180),
+                          child: IgnorePointer(
+                            ignoring: !_controlsVisible,
+                            child: _buildControls(),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
-          if (tutor != null)
-            Positioned(
-              left: 12,
-              right: 12,
-              bottom: 96,
-              child: Row(
-                children: [
-                  Flexible(
-                    child: _nameBadge(tutor.name, audioOn: _tutorAudioOn),
-                  ),
-                  if (speaking) ...[
-                    const SizedBox(width: 8),
-                    _badge('BICARA', color: AppColors.success),
-                  ],
-                ],
-              ),
-            ),
-          if (!wide && tiles.isNotEmpty)
-            Positioned(
-              left: 12,
-              right: 12,
-              bottom: 156,
-              child: SizedBox(height: 76, child: _buildMiniTileStrip(tiles)),
-            ),
-          Positioned(
-            left: 12,
-            right: 12,
-            bottom: 12,
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 480),
-                child: _buildControls(),
-              ),
-            ),
-          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildSelfPreview() {
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.black,
+        border: Border.all(color: AppColors.black, width: 3),
+        borderRadius: BorderRadius.circular(4),
+        boxShadow: const [
+          BoxShadow(color: AppColors.black, offset: Offset(4, 4)),
         ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(2),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            _buildVideoView(uid: 0),
+            if (_camOff)
+              Container(
+                color: AppColors.black,
+                child: const Center(
+                  child: Icon(
+                    Icons.videocam_off,
+                    color: AppColors.white,
+                    size: 24,
+                  ),
+                ),
+              ),
+            Positioned(
+              left: 4,
+              bottom: 4,
+              child: _statusBadge(
+                icon: _muted ? Icons.mic_off : Icons.mic,
+                active: !_muted,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1218,7 +1899,10 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
             child: Padding(
               padding: const EdgeInsets.all(12),
               child: _sidebarTab == 0
-                  ? _buildParticipantPanelBody(showHeader: false)
+                  ? _buildParticipantPanelBody(
+                      showHeader: false,
+                      showVideoTiles: !_focusMode,
+                    )
                   : _ChatConversation(
                       messages: _chatMessages,
                       localUid: _localUid,
@@ -1295,7 +1979,7 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
     final total = (_tutor == null ? 0 : 1) + _students.length;
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
       decoration: BoxDecoration(
         color: AppColors.white,
         border: Border.all(color: AppColors.black, width: 3),
@@ -1306,52 +1990,44 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
       ),
       child: Row(
         children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            decoration: BoxDecoration(
+          _topBarChip(
+            text: 'LIVE',
+            color: AppColors.alert,
+            textColor: AppColors.white,
+          ),
+          if (wide) ...[
+            const SizedBox(width: 6),
+            _topBarChip(
+              text: 'AJARIN.ID',
               color: AppColors.primary,
-              border: Border.all(color: AppColors.black, width: 2),
-              borderRadius: BorderRadius.circular(4),
+              textColor: AppColors.white,
             ),
-            child: Text(
-              'AJARIN.ID',
-              style: AppText.labelSm.copyWith(color: AppColors.white),
-            ),
-          ),
+          ],
           const SizedBox(width: 6),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            decoration: BoxDecoration(
-              color: AppColors.alert,
-              border: Border.all(color: AppColors.black, width: 2),
-              borderRadius: BorderRadius.circular(4),
-            ),
-            child: Text(
-              'LIVE',
-              style: AppText.labelSm.copyWith(color: AppColors.white),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              'Kelas Interaktif',
-              style: AppText.headlineMd,
-              textAlign: TextAlign.center,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-          if (_raisedHands.value.isNotEmpty) ...[
+          _buildSessionChip(),
+          const SizedBox(width: 6),
+          _buildNetworkQualityChip(),
+          if (wide) ...[
             const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Kelas Interaktif',
+                style: AppText.headlineMd,
+                textAlign: TextAlign.center,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ] else
+            const Spacer(),
+          if (_raisedHands.value.isNotEmpty) ...[
+            const SizedBox(width: 6),
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
               decoration: BoxDecoration(
                 color: AppColors.success,
                 border: Border.all(color: AppColors.black, width: 2),
                 borderRadius: BorderRadius.circular(4),
-                boxShadow: const [
-                  BoxShadow(color: AppColors.black, offset: Offset(4, 4)),
-                ],
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
@@ -1363,29 +2039,34 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
               ),
             ),
           ],
-          const SizedBox(width: 8),
+          const SizedBox(width: 6),
           GestureDetector(
             onTap: () {
+              _revealControls();
               if (wide) {
                 _selectSidebarTab(0);
                 if (!_sidebarOpen) {
                   setState(() => _sidebarOpen = true);
                 }
+                _refreshAutoHide();
               } else {
-                _showParticipantsSheet();
+                unawaited(_showParticipantsSheet());
               }
             },
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.group, color: AppColors.black, size: 20),
-                const SizedBox(width: 4),
-                Text('$total', style: AppText.labelMd),
-              ],
+            child: Tooltip(
+              message: 'Lihat peserta',
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.group, color: AppColors.black, size: 20),
+                  const SizedBox(width: 4),
+                  Text('$total', style: AppText.labelMd),
+                ],
+              ),
             ),
           ),
           if (wide) ...[
-            const SizedBox(width: 4),
+            const SizedBox(width: 2),
             IconButton(
               tooltip: _sidebarOpen ? 'Sembunyikan panel' : 'Tampilkan panel',
               onPressed: _toggleSidebar,
@@ -1397,6 +2078,210 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
               ),
             ),
           ],
+        ],
+      ),
+    );
+  }
+
+  Widget _topBarChip({
+    required String text,
+    required Color color,
+    required Color textColor,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+      decoration: BoxDecoration(
+        color: color,
+        border: Border.all(color: AppColors.black, width: 2),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Text(text, style: AppText.labelSm.copyWith(color: textColor)),
+    );
+  }
+
+  Widget _buildSessionChip() {
+    final urgent = _sessionUrgent;
+    final foreground = urgent ? AppColors.white : AppColors.black;
+
+    return Tooltip(
+      message: 'Sisa waktu sesi',
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+        decoration: BoxDecoration(
+          color: urgent ? AppColors.alert : AppColors.white,
+          border: Border.all(color: AppColors.black, width: 2),
+          borderRadius: BorderRadius.circular(4),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              urgent ? Icons.timer : Icons.timer_outlined,
+              size: 12,
+              color: foreground,
+            ),
+            const SizedBox(width: 4),
+            Text(
+              'SISA ${_remainingLabel()}',
+              style: AppText.labelSm.copyWith(color: foreground),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildNetworkQualityChip() {
+    final quality = _networkQuality;
+
+    final (IconData icon, Color color, String label) = switch (quality) {
+      QualityType.qualityExcellent || QualityType.qualityGood => (
+        Icons.signal_cellular_alt,
+        AppColors.success,
+        'Bagus',
+      ),
+      QualityType.qualityPoor => (
+        Icons.signal_cellular_alt_2_bar,
+        AppColors.secondary,
+        'Cukup',
+      ),
+      QualityType.qualityBad ||
+      QualityType.qualityVbad ||
+      QualityType.qualityDown => (
+        Icons.signal_cellular_alt_1_bar,
+        AppColors.alert,
+        'Buruk',
+      ),
+      _ => (Icons.signal_cellular_0_bar, AppColors.black, 'Tidak diketahui'),
+    };
+
+    return Tooltip(
+      message: 'Kualitas jaringan: $label',
+      child: Semantics(
+        label: 'Kualitas jaringan $label',
+        child: Container(
+          padding: const EdgeInsets.all(4),
+          decoration: BoxDecoration(
+            color: AppColors.white,
+            border: Border.all(color: AppColors.black, width: 2),
+            borderRadius: BorderRadius.circular(4),
+          ),
+          child: Icon(icon, size: 14, color: color),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildHiddenStatusIndicator() {
+    final localUid = _localUid;
+    final handRaised =
+        localUid != null && _raisedHands.value.contains(localUid);
+
+    return GestureDetector(
+      onTap: _revealControls,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        decoration: BoxDecoration(
+          color: AppColors.white,
+          border: Border.all(color: AppColors.black, width: 2),
+          borderRadius: BorderRadius.circular(4),
+          boxShadow: const [
+            BoxShadow(color: AppColors.black, offset: Offset(4, 4)),
+          ],
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              _muted ? Icons.mic_off : Icons.mic,
+              size: 16,
+              color: _muted ? AppColors.alert : AppColors.black,
+            ),
+            const SizedBox(width: 6),
+            Icon(
+              _camOff ? Icons.videocam_off : Icons.videocam,
+              size: 16,
+              color: _camOff ? AppColors.alert : AppColors.black,
+            ),
+            if (handRaised) ...[
+              const SizedBox(width: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                decoration: BoxDecoration(
+                  color: AppColors.success,
+                  border: Border.all(color: AppColors.black, width: 2),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+                child: const Icon(Icons.pan_tool, size: 12),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildReconnectBanner() {
+    final failed =
+        _connectionState == ConnectionStateType.connectionStateFailed &&
+        !_reconnecting;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: failed ? AppColors.alert : AppColors.secondary,
+        border: Border.all(color: AppColors.black, width: 3),
+        borderRadius: BorderRadius.circular(4),
+        boxShadow: const [
+          BoxShadow(color: AppColors.black, offset: Offset(4, 4)),
+        ],
+      ),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 16,
+            height: 16,
+            child: CircularProgressIndicator(
+              strokeWidth: 2,
+              color: failed ? AppColors.white : AppColors.black,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Menyambung ulang...',
+                  style: AppText.bodyMd.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: failed ? AppColors.white : AppColors.black,
+                  ),
+                ),
+                Text(
+                  failed
+                      ? 'Koneksi terputus. Periksa jaringanmu.'
+                      : 'Jangan tutup kelas, koneksi sedang dipulihkan.',
+                  style: AppText.bodySm.copyWith(
+                    color: failed ? AppColors.white : AppColors.black,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (failed)
+            GestureDetector(
+              onTap: _retryRejoinNow,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: AppColors.white,
+                  border: Border.all(color: AppColors.black, width: 2),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Text('COBA', style: AppText.labelSm),
+              ),
+            ),
         ],
       ),
     );
@@ -1440,21 +2325,21 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
   }
 
   Widget _buildStage() {
-    final tutor = _tutor;
-    if (tutor == null) {
+    final participant = _stageParticipant;
+    if (participant == null) {
       return const ColoredBox(color: AppColors.black);
     }
 
-    final tutorUid = _isTutor ? 0 : tutor.id;
-    final tutorJoined = _tutorJoined;
-    final videoOn = _tutorVideoOn;
-    final speaking = _tutorSpeaking;
+    final isTutor = participant.id == _tutor?.id;
+    final isSelf = participant.id == _localUid;
+    final uid = isSelf ? 0 : participant.id;
+    final state = _stateFor(participant.id);
 
     return Container(
       decoration: BoxDecoration(
         color: AppColors.black,
         border: Border.all(
-          color: speaking ? AppColors.success : AppColors.black,
+          color: state.speaking ? AppColors.success : AppColors.black,
           width: 4,
         ),
       ),
@@ -1462,12 +2347,17 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            // Renderer video tutor selalu dipasang lebih dulu supaya track
-            // remote yang datang belakangan (khususnya di web) langsung
-            // menempel ke elemen video tanpa perlu rebuild.
-            _buildVideoView(uid: tutorUid),
-            if (!tutorJoined || !videoOn)
-              _buildStagePlaceholder(tutor, tutorJoined: tutorJoined),
+            // Renderer video dipasang lebih dulu supaya track remote yang
+            // datang belakangan (khususnya di web) langsung menempel ke
+            // elemen video tanpa perlu rebuild.
+            _buildVideoView(uid: uid),
+            if (!state.joined || !state.videoOn)
+              _buildStagePlaceholder(
+                participant,
+                joined: state.joined,
+                isTutor: isTutor,
+                isSelf: isSelf,
+              ),
             // Gradasi tipis agar kontrol dan label tetap terbaca di atas
             // video yang terang.
             const Positioned(
@@ -1494,18 +2384,22 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
   }
 
   Widget _buildStagePlaceholder(
-    LiveParticipant tutor, {
-    required bool tutorJoined,
+    LiveParticipant participant, {
+    required bool joined,
+    required bool isTutor,
+    required bool isSelf,
   }) {
-    final waitingForLocal = _isTutor && !_localUserJoined;
+    final waitingForLocal = isSelf && !_localUserJoined;
 
     final String text;
     if (waitingForLocal) {
       text = 'Menghubungkan kamera...';
-    } else if (tutorJoined) {
-      text = 'Kamera tutor sedang mati';
+    } else if (joined) {
+      text = isTutor
+          ? 'Kamera tutor sedang mati'
+          : 'Kamera ${isSelf ? 'kamu' : participant.name} sedang mati';
     } else {
-      text = 'Menunggu tutor...';
+      text = isTutor ? 'Menunggu tutor...' : 'Menunggu peserta...';
     }
 
     return Container(
@@ -1517,8 +2411,8 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
             mainAxisSize: MainAxisSize.min,
             children: [
               UserAvatar(
-                name: tutor.name,
-                avatarUrl: tutor.avatarUrl,
+                name: participant.name,
+                avatarUrl: participant.avatarUrl,
                 size: 72,
                 backgroundColor: AppColors.white,
                 textColor: AppColors.black,
@@ -1531,7 +2425,7 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
               ),
               const SizedBox(height: 4),
               Text(
-                tutor.name,
+                isSelf ? 'Kamu' : participant.name,
                 style: AppText.headlineMd.copyWith(color: AppColors.white),
                 textAlign: TextAlign.center,
                 maxLines: 1,
@@ -1565,7 +2459,7 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
   }) {
     final participants = _allParticipants();
     final tiles = showVideoTiles
-        ? _tileParticipants()
+        ? _tileParticipants(includeSelf: false)
         : const <LiveParticipant>[];
 
     return Column(
@@ -1634,70 +2528,95 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
     final state = _stateFor(participant.id);
     final isSelf = participant.id == _localUid;
     final uid = isSelf ? 0 : participant.id;
-    final showVideo = state.joined && state.videoOn;
+    final isPinned = _pinnedUid == participant.id;
+    // Tile yang sedang di-pin tidak merender video lagi supaya tidak ada dua
+    // elemen video untuk uid yang sama; video utamanya ada di panggung.
+    final showVideo = state.joined && state.videoOn && !isPinned;
     final handRaised = _raisedHands.value.contains(participant.id);
     final name = isSelf ? 'Kamu' : participant.name;
 
-    return Container(
-      key: ValueKey('participant-tile-${participant.id}'),
-      decoration: BoxDecoration(
-        color: AppColors.black,
-        border: Border.all(
-          color: state.speaking ? AppColors.success : AppColors.black,
-          width: state.speaking ? 3 : 2,
-        ),
-        borderRadius: BorderRadius.circular(4),
-        boxShadow: const [
-          BoxShadow(color: AppColors.black, offset: Offset(4, 4)),
-        ],
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(2),
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            // Renderer selalu terpasang, avatar hanya menutupi sampai track
-            // video benar-benar tersedia.
-            _buildVideoView(uid: uid),
-            if (!showVideo) _buildTileAvatar(participant, compact: compact),
-            Positioned(
-              top: 4,
-              right: 4,
-              child: _statusBadge(
-                icon: state.audioOn ? Icons.mic : Icons.mic_off,
-                active: state.audioOn,
-              ),
+    return Tooltip(
+      message: isPinned ? 'Kembali ke tutor' : 'Pin ke panggung',
+      child: GestureDetector(
+        onTap: () => _togglePin(participant.id),
+        child: Container(
+          key: ValueKey('participant-tile-${participant.id}'),
+          decoration: BoxDecoration(
+            color: AppColors.black,
+            border: Border.all(
+              color: isPinned
+                  ? AppColors.primary
+                  : state.speaking
+                  ? AppColors.success
+                  : AppColors.black,
+              width: isPinned || state.speaking ? 3 : 2,
             ),
-            if (handRaised)
-              Positioned(
-                top: 4,
-                left: 4,
-                child: _statusBadge(
-                  icon: Icons.pan_tool,
-                  active: true,
-                  color: AppColors.success,
+            borderRadius: BorderRadius.circular(4),
+            boxShadow: const [
+              BoxShadow(color: AppColors.black, offset: Offset(4, 4)),
+            ],
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(2),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                // Renderer selalu terpasang, avatar hanya menutupi sampai
+                // track video benar-benar tersedia.
+                if (!isPinned) _buildVideoView(uid: uid),
+                if (!showVideo) _buildTileAvatar(participant, compact: compact),
+                Positioned(
+                  top: 4,
+                  right: 4,
+                  child: _statusBadge(
+                    icon: state.audioOn ? Icons.mic : Icons.mic_off,
+                    active: state.audioOn,
+                  ),
                 ),
-              ),
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              child: Container(
-                padding: EdgeInsets.symmetric(
-                  horizontal: compact ? 6 : 8,
-                  vertical: compact ? 3 : 4,
+                if (handRaised)
+                  Positioned(
+                    top: 4,
+                    left: 4,
+                    child: _statusBadge(
+                      icon: Icons.pan_tool,
+                      active: true,
+                      color: AppColors.success,
+                    ),
+                  )
+                else if (isPinned)
+                  Positioned(
+                    top: 4,
+                    left: 4,
+                    child: _statusBadge(
+                      icon: Icons.push_pin,
+                      active: true,
+                      color: AppColors.primary,
+                    ),
+                  ),
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: Container(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: compact ? 6 : 8,
+                      vertical: compact ? 3 : 4,
+                    ),
+                    color: AppColors.white,
+                    child: Text(
+                      name,
+                      style: AppText.labelSm.copyWith(
+                        fontSize: compact ? 9 : 10,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
                 ),
-                color: AppColors.white,
-                child: Text(
-                  name,
-                  style: AppText.labelSm.copyWith(fontSize: compact ? 9 : 10),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                ),
-              ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );
@@ -1819,8 +2738,100 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
   }
 
   Widget _buildControls() {
+    final tooltips = _isDesktopPlatform;
+    const size = 44.0;
+
+    final buttons = <Widget>[
+      _ControlButton(
+        icon: _muted ? Icons.mic_off : Icons.mic,
+        label: tooltips ? 'Mikrofon (M)' : 'Mikrofon',
+        tooltip: tooltips ? 'Mikrofon (M)' : null,
+        color: _muted ? AppColors.white : AppColors.secondary,
+        size: size,
+        onTap: _onToggleMute,
+      ),
+      _ControlButton(
+        icon: _camOff ? Icons.videocam_off : Icons.videocam,
+        label: tooltips ? 'Kamera (V)' : 'Kamera',
+        tooltip: tooltips ? 'Kamera (V)' : null,
+        color: _camOff ? AppColors.white : AppColors.secondary,
+        size: size,
+        onTap: _onToggleCam,
+      ),
+      if (_isMobilePlatform) ...[
+        _ControlButton(
+          icon: Icons.cameraswitch,
+          label: 'Ganti kamera',
+          tooltip: tooltips ? 'Ganti kamera' : null,
+          color: AppColors.white,
+          size: size,
+          onTap: _onSwitchCamera,
+        ),
+        _ControlButton(
+          icon: _speakerOn ? Icons.volume_up : Icons.volume_off,
+          label: _speakerOn ? 'Matikan speaker' : 'Nyalakan speaker',
+          tooltip: tooltips
+              ? (_speakerOn ? 'Matikan speaker' : 'Nyalakan speaker')
+              : null,
+          color: _speakerOn ? AppColors.secondary : AppColors.white,
+          size: size,
+          onTap: _onToggleSpeaker,
+        ),
+      ],
+      _ControlButton(
+        icon: Icons.pan_tool,
+        label: tooltips
+            ? (_handRaised ? 'Turunkan tangan (H)' : 'Angkat tangan (H)')
+            : (_handRaised ? 'Turunkan tangan' : 'Angkat tangan'),
+        tooltip: tooltips
+            ? (_handRaised ? 'Turunkan tangan (H)' : 'Angkat tangan (H)')
+            : null,
+        color: _handRaised ? AppColors.success : AppColors.primary,
+        iconColor: AppColors.white,
+        size: size,
+        onTap: _onToggleHand,
+      ),
+      _ControlButton(
+        icon: Icons.chat,
+        label: tooltips ? 'Chat (C)' : 'Chat',
+        tooltip: tooltips ? 'Chat (C)' : null,
+        color: AppColors.white,
+        size: size,
+        badgeCount: _chatOpen ? 0 : _unreadChat,
+        onTap: _openChat,
+      ),
+      _ControlButton(
+        icon: _focusMode ? Icons.people_alt : Icons.people_alt_outlined,
+        label: _focusMode ? 'Tampilkan peserta' : 'Sembunyikan peserta',
+        tooltip: tooltips
+            ? (_focusMode ? 'Tampilkan peserta' : 'Sembunyikan peserta')
+            : null,
+        color: _focusMode ? AppColors.secondary : AppColors.white,
+        size: size,
+        onTap: _toggleFocusMode,
+      ),
+      if (isWebFullscreenSupported)
+        _ControlButton(
+          icon: Icons.fullscreen,
+          label: tooltips ? 'Layar penuh (F)' : 'Layar penuh',
+          tooltip: tooltips ? 'Layar penuh (F)' : null,
+          color: AppColors.white,
+          size: size,
+          onTap: _toggleFullscreen,
+        ),
+      _ControlButton(
+        icon: Icons.call_end,
+        label: 'Keluar',
+        tooltip: tooltips ? 'Keluar kelas' : null,
+        color: AppColors.alert,
+        iconColor: AppColors.white,
+        size: size,
+        onTap: _onHangup,
+      ),
+    ];
+
     return Container(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(6),
       decoration: BoxDecoration(
         color: AppColors.white,
         border: Border.all(color: AppColors.black, width: 4),
@@ -1831,52 +2842,21 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final size = ((constraints.maxWidth - 16) / 5)
-              .clamp(38.0, 52.0)
-              .toDouble();
-
-          return Row(
-            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-            children: [
-              _ControlButton(
-                icon: _muted ? Icons.mic_off : Icons.mic,
-                label: 'Mic',
-                color: _muted ? AppColors.white : AppColors.secondary,
-                size: size,
-                onTap: _onToggleMute,
+          return SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minWidth: constraints.maxWidth),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                children: [
+                  for (var index = 0; index < buttons.length; index++) ...[
+                    if (index > 0) const SizedBox(width: 8),
+                    buttons[index],
+                  ],
+                ],
               ),
-              _ControlButton(
-                icon: _camOff ? Icons.videocam_off : Icons.videocam,
-                label: 'Cam',
-                color: _camOff ? AppColors.white : AppColors.secondary,
-                size: size,
-                onTap: _onToggleCam,
-              ),
-              _ControlButton(
-                icon: Icons.pan_tool,
-                label: _handRaised ? 'Turun' : 'Tanya',
-                color: _handRaised ? AppColors.success : AppColors.primary,
-                iconColor: AppColors.white,
-                size: size,
-                onTap: _onToggleHand,
-              ),
-              _ControlButton(
-                icon: Icons.chat,
-                label: 'Chat',
-                color: AppColors.white,
-                size: size,
-                badgeCount: _chatOpen ? 0 : _unreadChat,
-                onTap: _openChat,
-              ),
-              _ControlButton(
-                icon: Icons.call_end,
-                label: 'Keluar',
-                color: AppColors.alert,
-                iconColor: AppColors.white,
-                size: size,
-                onTap: _onHangup,
-              ),
-            ],
+            ),
           );
         },
       ),
@@ -1919,7 +2899,14 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
     );
   }
 
-  Widget _nameBadge(String name, {required bool audioOn}) {
+  Widget _nameBadge(
+    String name, {
+    required bool audioOn,
+    required bool isTutor,
+    required bool isSelf,
+  }) {
+    final role = isTutor ? 'TUTOR' : (isSelf ? 'KAMU' : 'PESERTA');
+
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
       decoration: BoxDecoration(
@@ -1932,7 +2919,7 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text('TUTOR', style: AppText.labelSm),
+          Text(role, style: AppText.labelSm),
           const SizedBox(width: 8),
           Flexible(
             child: Text(
@@ -1965,8 +2952,12 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
     );
   }
 
-  void _showParticipantsSheet() {
-    showModalBottomSheet<void>(
+  Future<void> _showParticipantsSheet() async {
+    _revealControls();
+    _participantsSheetOpen = true;
+    _refreshAutoHide();
+
+    await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -2010,6 +3001,10 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
         );
       },
     );
+
+    if (!mounted) return;
+    _participantsSheetOpen = false;
+    _refreshAutoHide();
   }
 
   Widget _buildLoadingState() {
@@ -2098,6 +3093,7 @@ class _ParticipantState {
 class _ControlButton extends StatelessWidget {
   final IconData icon;
   final String label;
+  final String? tooltip;
   final Color color;
   final Color iconColor;
   final VoidCallback onTap;
@@ -2108,6 +3104,7 @@ class _ControlButton extends StatelessWidget {
     required this.icon,
     required this.label,
     required this.color,
+    this.tooltip,
     this.iconColor = AppColors.black,
     required this.onTap,
     this.size = 52,
@@ -2116,61 +3113,57 @@ class _ControlButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Stack(
-      clipBehavior: Clip.none,
-      children: [
-        GestureDetector(
-          onTap: onTap,
-          child: Container(
-            width: size,
-            height: size,
-            decoration: BoxDecoration(
-              color: color,
-              shape: BoxShape.circle,
-              border: Border.all(color: AppColors.black, width: 3),
-              boxShadow: const [
-                BoxShadow(color: AppColors.black, offset: Offset(4, 4)),
-              ],
+    final button = Semantics(
+      button: true,
+      label: label,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          GestureDetector(
+            onTap: onTap,
+            child: Container(
+              width: size,
+              height: size,
+              decoration: BoxDecoration(
+                color: color,
+                shape: BoxShape.circle,
+                border: Border.all(color: AppColors.black, width: 3),
+                boxShadow: const [
+                  BoxShadow(color: AppColors.black, offset: Offset(4, 4)),
+                ],
+              ),
+              child: Icon(icon, color: iconColor, size: size * 0.44),
             ),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(icon, color: iconColor, size: size * 0.38),
-                Text(
-                  label,
+          ),
+          if (badgeCount > 0)
+            Positioned(
+              top: -6,
+              right: -6,
+              child: Container(
+                constraints: const BoxConstraints(minWidth: 20, minHeight: 20),
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                decoration: BoxDecoration(
+                  color: AppColors.alert,
+                  border: Border.all(color: AppColors.black, width: 2),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                alignment: Alignment.center,
+                child: Text(
+                  badgeCount > 99 ? '99+' : '$badgeCount',
                   style: AppText.labelSm.copyWith(
-                    color: iconColor,
-                    fontSize: (size * 0.15).clamp(7.0, 8.5).toDouble(),
+                    color: AppColors.white,
+                    fontSize: 9,
                   ),
                 ),
-              ],
-            ),
-          ),
-        ),
-        if (badgeCount > 0)
-          Positioned(
-            top: -6,
-            right: -6,
-            child: Container(
-              constraints: const BoxConstraints(minWidth: 20, minHeight: 20),
-              padding: const EdgeInsets.symmetric(horizontal: 4),
-              decoration: BoxDecoration(
-                color: AppColors.alert,
-                border: Border.all(color: AppColors.black, width: 2),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              alignment: Alignment.center,
-              child: Text(
-                badgeCount > 99 ? '99+' : '$badgeCount',
-                style: AppText.labelSm.copyWith(
-                  color: AppColors.white,
-                  fontSize: 9,
-                ),
               ),
             ),
-          ),
-      ],
+        ],
+      ),
     );
+
+    final message = tooltip;
+    if (message == null) return button;
+    return Tooltip(message: message, child: button);
   }
 }
 

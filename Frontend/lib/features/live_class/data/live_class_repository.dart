@@ -13,11 +13,7 @@ class LiveParticipant {
   final String name;
   final String? avatarUrl;
 
-  const LiveParticipant({
-    required this.id,
-    required this.name,
-    this.avatarUrl,
-  });
+  const LiveParticipant({required this.id, required this.name, this.avatarUrl});
 }
 
 /// Kredensial Agora dari `POST /class-sessions/{id}/video-token`.
@@ -29,6 +25,9 @@ class VideoTokenCredentials {
   final String channelName;
   final int uid;
   final DateTime? expiresAt;
+
+  /// Waktu selesai sesi menurut server, dipakai untuk hitungan sisa waktu.
+  final DateTime? sessionEndsAt;
   final LiveParticipant tutor;
   final List<LiveParticipant> students;
 
@@ -40,6 +39,7 @@ class VideoTokenCredentials {
     required this.tutor,
     required this.students,
     this.expiresAt,
+    this.sessionEndsAt,
   });
 
   /// Semua peserta yang berhak masuk, tutor lebih dulu.
@@ -253,6 +253,18 @@ class LiveClassRepository {
         }
 
         final rawExpiresAt = map['expires_at'];
+        final rawSessionEndsAt = map['session_ends_at'];
+        final expiresAt = rawExpiresAt is String
+            ? DateTime.tryParse(rawExpiresAt)
+            : null;
+
+        // Fallback untuk server lama: jendela video ditutup 15 menit setelah
+        // sesi selesai, jadi waktu selesai bisa diturunkan dari expires_at.
+        final sessionEndsAt =
+            (rawSessionEndsAt is String
+                ? DateTime.tryParse(rawSessionEndsAt)
+                : null) ??
+            expiresAt?.subtract(const Duration(minutes: 15));
 
         return VideoTokenCredentials(
           appId: appId,
@@ -261,9 +273,8 @@ class LiveClassRepository {
           uid: uidInt,
           tutor: tutor,
           students: students,
-          expiresAt: rawExpiresAt is String
-              ? DateTime.tryParse(rawExpiresAt)
-              : null,
+          expiresAt: expiresAt,
+          sessionEndsAt: sessionEndsAt,
         );
       }
     }

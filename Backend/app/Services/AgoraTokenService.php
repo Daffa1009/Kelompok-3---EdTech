@@ -25,7 +25,8 @@ class AgoraTokenService
      *     token: string,
      *     channel_name: string,
      *     uid: int,
-     *     expires_at: string
+     *     expires_at: string,
+     *     session_ends_at: string
      * }
      */
     public function buildFor(ClassSession $session, User $user): array
@@ -42,9 +43,10 @@ class AgoraTokenService
         }
 
         $channelName = 'ajarin-'.$session->id;
-        $expiresAt = $session->start_time
+        $sessionEndsAt = $session->start_time
             ->copy()
-            ->addMinutes($session->duration_minutes + 15);
+            ->addMinutes($session->duration_minutes);
+        $expiresAt = $sessionEndsAt->copy()->addMinutes(15);
 
         $expiresIn = max(1, $expiresAt->getTimestamp() - now()->getTimestamp());
 
@@ -71,6 +73,7 @@ class AgoraTokenService
             'channel_name' => $channelName,
             'uid' => (int) $user->id,
             'expires_at' => $expiresAt->toIso8601String(),
+            'session_ends_at' => $sessionEndsAt->toIso8601String(),
         ];
     }
 }

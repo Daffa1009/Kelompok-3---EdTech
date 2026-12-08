@@ -82,6 +82,7 @@ class VideoTokenTest extends TestCase
             ->assertJsonPath('data.app_id', self::APP_ID)
             ->assertJsonPath('data.channel_name', 'ajarin-'.$session->id)
             ->assertJsonPath('data.uid', $tutor->id)
+            ->assertJsonPath('data.session_ends_at', '2026-12-10T13:00:00+00:00')
             ->assertJsonPath('data.expires_at', '2026-12-10T13:15:00+00:00');
 
         $token = $response->json('data.token');
