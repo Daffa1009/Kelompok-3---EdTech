@@ -45,11 +45,7 @@ class AjarinApp extends ConsumerWidget {
         children: [
           child ?? const SizedBox.shrink(),
           if (kDebugMode)
-            const Positioned(
-              left: 0,
-              top: 0,
-              child: SafeArea(child: ApiStatusBadge()),
-            ),
+            const Positioned(left: 8, bottom: 84, child: ApiStatusBadge()),
         ],
       ),
     );
