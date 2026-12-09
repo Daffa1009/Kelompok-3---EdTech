@@ -49,5 +49,6 @@ app.*.map.json
 
 # Environment secrets
 .env.json
-
-supabase/
+.env.android.json
+build.sh
+supabase

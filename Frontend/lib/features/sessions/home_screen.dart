@@ -7,6 +7,7 @@ import '../../core/theme/app_text_styles.dart';
 import '../../core/theme/neo_box.dart';
 import '../../core/widgets/responsive_content.dart';
 import '../../core/widgets/user_avatar.dart';
+import '../auth/auth_provider.dart';
 import 'public_sessions_provider.dart';
 
 import 'package:intl/intl.dart';
@@ -382,6 +383,8 @@ class _SessionList extends ConsumerWidget {
             ? contentWidth - horizontalPadding
             : (contentWidth - horizontalPadding - spacing * (columns - 1)) /
                   columns;
+        final showRecommendation =
+            ref.watch(currentUserProvider)?['is_tutor'] != true;
 
         return SliverPadding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -393,7 +396,10 @@ class _SessionList extends ConsumerWidget {
                   .map(
                     (session) => SizedBox(
                       width: cardWidth,
-                      child: _PublicSessionCard(session: session),
+                      child: _PublicSessionCard(
+                        session: session,
+                        showRecommendation: showRecommendation,
+                      ),
                     ),
                   )
                   .toList(growable: false),
@@ -407,17 +413,24 @@ class _SessionList extends ConsumerWidget {
 
 class _PublicSessionCard extends StatelessWidget {
   final Map<String, dynamic> session;
-  const _PublicSessionCard({required this.session});
+  final bool showRecommendation;
+
+  const _PublicSessionCard({
+    required this.session,
+    required this.showRecommendation,
+  });
 
   @override
   Widget build(BuildContext context) {
     final tutor = session['tutor'] as Map<String, dynamic>? ?? {};
+    final tutorId = tutor['id']?.toString();
     final tutorName = tutor['name'] as String? ?? 'Tutor';
     final tutorBio = tutor['bio'] as String? ?? 'Tutor Ajarin';
     final rating = (tutor['rating_avg'] as num?)?.toDouble() ?? 0.0;
 
     final price = (session['price'] as num?)?.toDouble() ?? 0;
     final isFree = price == 0;
+    final recommended = showRecommendation && session['recommended'] == true;
     final subject = (session['subject'] as String? ?? '').toUpperCase();
     final title = session['title'] as String? ?? '';
     final quota = session['quota'] as int? ?? 1;
@@ -429,7 +442,7 @@ class _PublicSessionCard extends StatelessWidget {
       st = DateTime.tryParse(startTimeStr)?.toLocal();
     }
     final timeFormatted = st != null
-        ? '${DateFormat('dd MMM, HH:mm').format(st)} WIB'
+        ? '${DateFormat('dd MMM, HH:mm', 'id_ID').format(st)} WIB'
         : 'Waktu belum ditentukan';
 
     return GestureDetector(
@@ -446,6 +459,26 @@ class _PublicSessionCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (recommended) ...[
+              Transform.rotate(
+                angle: -0.03,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColors.success,
+                    border: Border.all(color: AppColors.black, width: 2),
+                    boxShadow: const [
+                      BoxShadow(color: AppColors.black, offset: Offset(2, 2)),
+                    ],
+                  ),
+                  child: Text('UNTUKMU', style: AppText.labelSm),
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
@@ -485,61 +518,70 @@ class _PublicSessionCard extends StatelessWidget {
             const SizedBox(height: 12),
             Text(title, style: AppText.headlineMd),
             const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: AppColors.background,
-                border: Border.all(color: AppColors.black, width: 2),
-              ),
-              child: Row(
-                children: [
-                  UserAvatar(
-                    name: tutorName,
-                    avatarUrl: tutor['avatar_url'] as String?,
-                    size: 44,
-                    circle: false,
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          tutorName,
-                          style: AppText.labelLg,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        Text(
-                          tutorBio,
-                          style: AppText.bodySm.copyWith(
-                            color: AppColors.black,
-                            fontWeight: FontWeight.bold,
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: tutorId == null
+                  ? null
+                  : () => context.push('/tutor/$tutorId'),
+              child: Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: AppColors.background,
+                  border: Border.all(color: AppColors.black, width: 2),
+                ),
+                child: Row(
+                  children: [
+                    UserAvatar(
+                      name: tutorName,
+                      avatarUrl: tutor['avatar_url'] as String?,
+                      size: 44,
+                      circle: false,
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            tutorName,
+                            style: AppText.labelLg,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                           ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ],
+                          Text(
+                            tutorBio,
+                            style: AppText.bodySm.copyWith(
+                              color: AppColors.black,
+                              fontWeight: FontWeight.bold,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 4,
-                      vertical: 2,
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 4,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppColors.white,
+                        border: Border.all(color: AppColors.black, width: 2),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.star, size: 16, color: Colors.amber),
+                          const SizedBox(width: 4),
+                          Text(
+                            rating.toStringAsFixed(1),
+                            style: AppText.labelSm,
+                          ),
+                        ],
+                      ),
                     ),
-                    decoration: BoxDecoration(
-                      color: AppColors.white,
-                      border: Border.all(color: AppColors.black, width: 2),
-                    ),
-                    child: Row(
-                      children: [
-                        const Icon(Icons.star, size: 16, color: Colors.amber),
-                        const SizedBox(width: 4),
-                        Text(rating.toStringAsFixed(1), style: AppText.labelSm),
-                      ],
-                    ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
             const SizedBox(height: 12),

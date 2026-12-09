@@ -11,7 +11,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 
-#[Fillable(['class_session_id', 'student_id', 'status', 'expires_at'])]
+#[Fillable(['class_session_id', 'student_id', 'status', 'expires_at', 'joined_at'])]
 class Enrollment extends Model
 {
     /** @use HasFactory<EnrollmentFactory> */
@@ -24,6 +24,7 @@ class Enrollment extends Model
     {
         return [
             'expires_at' => 'datetime',
+            'joined_at' => 'datetime',
         ];
     }
 

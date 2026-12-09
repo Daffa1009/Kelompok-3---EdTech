@@ -59,16 +59,40 @@ class AuthNotifier extends Notifier<AsyncValue<Map<String, dynamic>?>> {
   }
 
   Future<void> updateTutor(bool value) async {
+    await updateProfile(isTutor: value);
+  }
+
+  /// Simpan perubahan profil dan sinkronkan state supaya seluruh layar
+  /// (Akun, Beranda, Jadwal) langsung memakai data terbaru.
+  Future<void> updateProfile({
+    String? name,
+    String? bio,
+    bool? isTutor,
+    String? institution,
+    String? education,
+    String? gradeLevel,
+    bool clearGradeLevel = false,
+    List<String>? expertiseSubjects,
+    List<String>? interestSubjects,
+  }) async {
     final user = await ref
         .read(authRepositoryProvider)
-        .updateProfile(isTutor: value);
+        .updateProfile(
+          name: name,
+          bio: bio,
+          isTutor: isTutor,
+          institution: institution,
+          education: education,
+          gradeLevel: gradeLevel,
+          clearGradeLevel: clearGradeLevel,
+          expertiseSubjects: expertiseSubjects,
+          interestSubjects: interestSubjects,
+        );
     state = AsyncData(user);
   }
 
   Future<void> uploadAvatar(Uint8List jpegBytes) async {
-    final user = await ref
-        .read(authRepositoryProvider)
-        .uploadAvatar(jpegBytes);
+    final user = await ref.read(authRepositoryProvider).uploadAvatar(jpegBytes);
     state = AsyncData(_withFreshAvatarVersion(user));
   }
 

@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:image/image.dart' as img;
 import 'package:image_picker/image_picker.dart';
 
@@ -12,7 +13,11 @@ import '../../core/widgets/responsive_content.dart';
 import '../../core/widgets/user_avatar.dart';
 import '../auth/auth_error_mapper.dart';
 import '../auth/auth_provider.dart';
+import '../reviews/rating_dialog.dart';
+import 'account_providers.dart';
+import 'activity_tiles.dart';
 import 'avatar_crop_screen.dart';
+import 'data/account_repository.dart';
 
 class AccountScreen extends ConsumerWidget {
   const AccountScreen({super.key});
@@ -292,7 +297,6 @@ class _AccountContentState extends ConsumerState<_AccountContent> {
     final name = widget.profile['name'] as String? ?? '';
     final avatarUrl = widget.profile['avatar_url'] as String?;
     final email = (ref.watch(currentUserProvider)?['email'] as String?) ?? '';
-    final ratingAvg = (widget.profile['rating_avg'] as num?)?.toDouble() ?? 0;
 
     return CenteredMaxWidth(
       maxWidth: 720,
@@ -406,42 +410,27 @@ class _AccountContentState extends ConsumerState<_AccountContent> {
                       ],
                     ),
                   ),
+                  const SizedBox(height: 8),
+                  NeoBox(
+                    color: AppColors.white,
+                    shadowOffset: 4,
+                    onTap: _toggling ? null : () => context.push('/akun/edit'),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const Icon(Icons.edit_outlined, color: AppColors.black),
+                        const SizedBox(width: 8),
+                        Text('EDIT PROFIL', style: AppText.labelLg),
+                      ],
+                    ),
+                  ),
                 ],
               ),
             ),
             const SizedBox(height: 16),
-            Row(
-              children: [
-                Expanded(
-                  child: NeoBox(
-                    shadowOffset: 4,
-                    child: Column(
-                      children: [
-                        Text(
-                          ratingAvg.toStringAsFixed(1),
-                          style: AppText.headlineLg.copyWith(
-                            color: AppColors.primary,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            const Icon(
-                              Icons.star,
-                              color: AppColors.primary,
-                              size: 16,
-                            ),
-                            const SizedBox(width: 4),
-                            Text('RATING', style: AppText.labelSm),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
+            _AccountStats(isTutor: _isTutor),
+            const SizedBox(height: 24),
+            _AccountActivity(isTutor: _isTutor),
             const SizedBox(height: 32),
             NeoBox(
               color: AppColors.white,
@@ -464,6 +453,381 @@ class _AccountContentState extends ConsumerState<_AccountContent> {
       ),
     );
   }
+}
+
+class _AccountStats extends ConsumerWidget {
+  final bool isTutor;
+
+  const _AccountStats({required this.isTutor});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final statsAsync = ref.watch(accountStatsProvider);
+
+    return statsAsync.when(
+      loading: () => NeoBox(
+        shadowOffset: 4,
+        child: const SizedBox(
+          height: 72,
+          child: Center(
+            child: CircularProgressIndicator(color: AppColors.primary),
+          ),
+        ),
+      ),
+      error: (error, _) => _SectionError(
+        message: _errorMessage(error, fallback: 'Gagal memuat statistik.'),
+        onRetry: () => ref.invalidate(accountStatsProvider),
+      ),
+      data: (stats) {
+        final group = stats[isTutor ? 'tutor' : 'student'];
+        final data = group is Map
+            ? Map<String, dynamic>.from(group)
+            : const <String, dynamic>{};
+        final columns = isTutor ? _tutorColumns(data) : _studentColumns(data);
+
+        return NeoBox(
+          shadowOffset: 4,
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 16),
+          child: Row(
+            children: [
+              for (var index = 0; index < columns.length; index++) ...[
+                if (index > 0)
+                  Container(width: 2, height: 56, color: AppColors.black),
+                Expanded(
+                  child: _StatColumn(
+                    value: columns[index].value,
+                    label: columns[index].label,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  List<({String value, String label})> _tutorColumns(
+    Map<String, dynamic> data,
+  ) {
+    final ratingAvg = data['rating_avg'];
+    final ratingCount = (data['rating_count'] as num?)?.toInt() ?? 0;
+    final ratingValue = ratingAvg is num && ratingCount > 0
+        ? '${ratingAvg.toDouble().toStringAsFixed(1)} ★ ($ratingCount)'
+        : '-';
+
+    return [
+      (value: ratingValue, label: 'RATING & ULASAN'),
+      (value: _dashValue(data['sessions_completed']), label: 'SESI TERLAKSANA'),
+      (value: _dashValue(data['total_students']), label: 'TOTAL SISWA'),
+    ];
+  }
+
+  List<({String value, String label})> _studentColumns(
+    Map<String, dynamic> data,
+  ) {
+    return [
+      (value: _dashValue(data['classes_completed']), label: 'KELAS SELESAI'),
+      (
+        value: _formatHours(data['total_learning_hours']),
+        label: 'TOTAL JAM BELAJAR',
+      ),
+      (value: _dashValue(data['top_subject']), label: 'TOPIK TERBANYAK'),
+    ];
+  }
+}
+
+class _StatColumn extends StatelessWidget {
+  final String value;
+  final String label;
+
+  const _StatColumn({required this.value, required this.label});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              value,
+              maxLines: 1,
+              style: AppText.headlineLg.copyWith(color: AppColors.primary),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            label,
+            textAlign: TextAlign.center,
+            maxLines: 2,
+            style: AppText.labelSm,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AccountActivity extends ConsumerWidget {
+  final bool isTutor;
+
+  const _AccountActivity({required this.isTutor});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final activityAsync = ref.watch(accountActivityProvider);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Container(
+              width: 12,
+              height: 24,
+              color: AppColors.primary,
+              margin: const EdgeInsets.only(right: 8),
+              foregroundDecoration: BoxDecoration(
+                border: Border.all(color: AppColors.black, width: 2),
+              ),
+            ),
+            Text('AKTIVITAS', style: AppText.headlineMd),
+          ],
+        ),
+        const SizedBox(height: 12),
+        activityAsync.when(
+          loading: () => NeoBox(
+            shadowOffset: 4,
+            child: const SizedBox(
+              height: 72,
+              child: Center(
+                child: CircularProgressIndicator(color: AppColors.primary),
+              ),
+            ),
+          ),
+          error: (error, _) => _SectionError(
+            message: _errorMessage(error, fallback: 'Gagal memuat aktivitas.'),
+            onRetry: () => ref.invalidate(accountActivityProvider),
+          ),
+          data: (data) => isTutor
+              ? _TutorActivity(data: data)
+              : _StudentActivity(data: data),
+        ),
+      ],
+    );
+  }
+}
+
+class _TutorActivity extends StatelessWidget {
+  final AccountActivityData data;
+
+  const _TutorActivity({required this.data});
+
+  @override
+  Widget build(BuildContext context) {
+    final sessions = data.sessions.take(3).toList(growable: false);
+    final reviews = data.reviews.take(3).toList(growable: false);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _ActivityHeading(
+          title: 'SESI TERBARU',
+          onSeeAll: sessions.isEmpty
+              ? null
+              : () => context.push(
+                  '/akun/aktivitas',
+                  extra: {'mode': 'tutor', 'kind': 'sessions'},
+                ),
+        ),
+        const SizedBox(height: 8),
+        if (sessions.isEmpty)
+          const _EmptyActivity(message: 'Belum ada sesi.')
+        else
+          ...sessions.map(
+            (session) => Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: TutorSessionTile(session: session),
+            ),
+          ),
+        const SizedBox(height: 8),
+        _ActivityHeading(
+          title: 'ULASAN SISWA',
+          onSeeAll: reviews.isEmpty
+              ? null
+              : () => context.push(
+                  '/akun/aktivitas',
+                  extra: {'mode': 'tutor', 'kind': 'reviews'},
+                ),
+        ),
+        const SizedBox(height: 8),
+        if (reviews.isEmpty)
+          const _EmptyActivity(message: 'Belum ada ulasan.')
+        else
+          ...reviews.map(
+            (review) => Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: TutorReviewTile(review: review),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _StudentActivity extends ConsumerWidget {
+  final AccountActivityData data;
+
+  const _StudentActivity({required this.data});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final sessions = data.sessions.take(3).toList(growable: false);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _ActivityHeading(
+          title: 'RIWAYAT KELAS',
+          onSeeAll: sessions.isEmpty
+              ? null
+              : () => context.push(
+                  '/akun/aktivitas',
+                  extra: {'mode': 'student', 'kind': 'sessions'},
+                ),
+        ),
+        const SizedBox(height: 8),
+        if (sessions.isEmpty)
+          const _EmptyActivity(message: 'Belum ada kelas yang selesai.')
+        else
+          ...sessions.map(
+            (session) => Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: StudentSessionTile(
+                session: session,
+                onRate: () => _rate(context, ref, session),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Future<void> _rate(
+    BuildContext context,
+    WidgetRef ref,
+    Map<String, dynamic> session,
+  ) async {
+    final sessionId = session['class_session_id']?.toString();
+    if (sessionId == null || sessionId.isEmpty) return;
+
+    final submitted = await showReviewRatingDialog(
+      context,
+      sessionId: sessionId,
+      sessionTitle: session['title'] as String? ?? 'Kelas',
+    );
+
+    if (!submitted) return;
+
+    ref.invalidate(accountStatsProvider);
+    ref.invalidate(accountActivityProvider);
+  }
+}
+
+class _ActivityHeading extends StatelessWidget {
+  final String title;
+  final VoidCallback? onSeeAll;
+
+  const _ActivityHeading({required this.title, this.onSeeAll});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Expanded(child: Text(title, style: AppText.labelLg)),
+        if (onSeeAll != null)
+          GestureDetector(
+            onTap: onSeeAll,
+            behavior: HitTestBehavior.opaque,
+            child: Text(
+              'LIHAT SEMUA →',
+              style: AppText.labelMd.copyWith(color: AppColors.primary),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _EmptyActivity extends StatelessWidget {
+  final String message;
+
+  const _EmptyActivity({required this.message});
+
+  @override
+  Widget build(BuildContext context) {
+    return NeoBox(
+      shadowOffset: 4,
+      padding: const EdgeInsets.all(16),
+      child: Text(message, style: AppText.bodyMd, textAlign: TextAlign.center),
+    );
+  }
+}
+
+class _SectionError extends StatelessWidget {
+  final String message;
+  final VoidCallback onRetry;
+
+  const _SectionError({required this.message, required this.onRetry});
+
+  @override
+  Widget build(BuildContext context) {
+    return NeoBox(
+      shadowOffset: 4,
+      child: Column(
+        children: [
+          const Icon(Icons.wifi_off, size: 32),
+          const SizedBox(height: 8),
+          Text(message, style: AppText.bodyMd, textAlign: TextAlign.center),
+          const SizedBox(height: 12),
+          NeoBox(
+            color: AppColors.primary,
+            onTap: onRetry,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: Text(
+              'COBA LAGI',
+              style: AppText.labelLg.copyWith(color: AppColors.white),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+String _dashValue(dynamic value) {
+  if (value == null) return '-';
+  if (value is String) {
+    final trimmed = value.trim();
+    return trimmed.isEmpty ? '-' : trimmed;
+  }
+  return value.toString();
+}
+
+String _formatHours(dynamic value) {
+  if (value is num) {
+    if (value % 1 == 0) return value.toInt().toString();
+    return value.toStringAsFixed(1);
+  }
+  return '-';
+}
+
+String _errorMessage(Object error, {required String fallback}) {
+  if (error is ApiException) return error.message;
+  return fallback;
 }
 
 enum _AvatarAction { gallery, camera, delete }

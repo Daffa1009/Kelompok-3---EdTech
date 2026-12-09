@@ -57,7 +57,7 @@ class EnrollmentController extends Controller
         $now = now();
 
         $enrollments = Enrollment::query()
-            ->with(['classSession.tutor', 'latestTransaction'])
+            ->with(['classSession.tutor.userSubjects', 'latestTransaction'])
             ->where('student_id', $request->user()->id)
             ->get()
             ->filter(fn (Enrollment $enrollment) => $enrollment->classSession !== null);
@@ -94,7 +94,7 @@ class EnrollmentController extends Controller
     {
         Gate::authorize('view', $enrollment);
 
-        $enrollment->load(['classSession.tutor', 'latestTransaction']);
+        $enrollment->load(['classSession.tutor.userSubjects', 'latestTransaction']);
 
         return new EnrollmentResource($enrollment);
     }
@@ -122,7 +122,7 @@ class EnrollmentController extends Controller
             $payments->apply($transaction, $status);
         }
 
-        $enrollment->refresh()->load(['classSession.tutor', 'latestTransaction']);
+        $enrollment->refresh()->load(['classSession.tutor.userSubjects', 'latestTransaction']);
 
         return new EnrollmentResource($enrollment);
     }

@@ -9,6 +9,7 @@ use App\Http\Resources\ClassSessionDetailResource;
 use App\Http\Resources\ClassSessionResource;
 use App\Models\ClassSession;
 use App\Models\Transaction;
+use App\Support\Subjects;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
@@ -19,14 +20,15 @@ class ClassSessionController extends Controller
 {
     public function index(Request $request): AnonymousResourceCollection
     {
+        $interests = $request->user()->subjectValues('interest');
+
         $query = ClassSession::query()
-            ->with('tutor')
+            ->with('tutor.userSubjects')
             ->withCount([
                 'enrollments as occupied_count' => fn ($enrollments) => $enrollments->active(),
             ])
             ->where('status', 'scheduled')
-            ->where('start_time', '>', now())
-            ->orderBy('start_time');
+            ->where('start_time', '>', now());
 
         if ($request->filled('subject')) {
             $query->whereRaw(
@@ -44,9 +46,33 @@ class ClassSessionController extends Controller
             });
         }
 
-        return ClassSessionResource::collection(
-            $query->paginate(12)->withQueryString(),
-        );
+        // Sesi yang mapelnya cocok dengan minat user tampil lebih dulu, lalu
+        // tetap diurutkan berdasarkan waktu mulai.
+        $aliases = Subjects::aliasesFor($interests);
+
+        if ($aliases !== []) {
+            $placeholders = implode(', ', array_fill(0, count($aliases), '?'));
+
+            $query->orderByRaw(
+                "CASE WHEN REPLACE(TRIM(UPPER(subject)), '.', '') IN ({$placeholders}) THEN 0 ELSE 1 END",
+                $aliases,
+            );
+        }
+
+        $query->orderBy('start_time')->orderBy('id');
+
+        $sessions = $query->paginate(12)->withQueryString();
+
+        if ($interests !== []) {
+            $sessions->getCollection()->each(
+                fn (ClassSession $session) => $session->setAttribute(
+                    'recommended',
+                    Subjects::matches($session->subject, $interests),
+                ),
+            );
+        }
+
+        return ClassSessionResource::collection($sessions);
     }
 
     public function store(StoreClassSessionRequest $request): JsonResponse
@@ -67,7 +93,7 @@ class ClassSessionController extends Controller
         ClassSession $classSession,
     ): ClassSessionDetailResource {
         $classSession->load([
-            'tutor',
+            'tutor.userSubjects',
             'enrollments' => fn ($enrollments) => $enrollments
                 ->where('student_id', $request->user()->id),
         ]);

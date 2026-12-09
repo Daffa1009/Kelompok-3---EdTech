@@ -221,6 +221,24 @@ class ReviewTest extends TestCase
         $this->assertDatabaseCount('reviews', 0);
     }
 
+    public function test_komentar_maksimal_300_karakter(): void
+    {
+        $tutor = $this->tutor();
+        $student = $this->student();
+        $session = $this->doneSession($tutor);
+        $this->enroll($session, $student);
+
+        $this->actingAs($student, 'sanctum')
+            ->postJson("/api/class-sessions/{$session->id}/reviews", [
+                'rating' => 5,
+                'comment' => str_repeat('a', 301),
+            ])
+            ->assertStatus(422)
+            ->assertJsonPath('errors.comment.0', 'Komentar maksimal 300 karakter.');
+
+        $this->assertDatabaseCount('reviews', 0);
+    }
+
     public function test_daftar_enrollment_menandai_sesi_yang_sudah_direview(): void
     {
         $tutor = $this->tutor();

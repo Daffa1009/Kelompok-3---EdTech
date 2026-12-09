@@ -28,6 +28,7 @@ class ClassSessionResource extends JsonResource
             'enrolled_count' => $terisi,
             'price' => (int) $this->price,
             'status' => $this->status,
+            'recommended' => (bool) ($this->recommended ?? false),
             'tutor' => $this->whenLoaded(
                 'tutor',
                 fn () => (new TutorResource($this->tutor))->resolve(),

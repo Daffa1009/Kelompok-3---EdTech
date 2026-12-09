@@ -46,13 +46,27 @@ class _FakeAuthRepository implements AuthRepository {
     String? name,
     String? bio,
     bool? isTutor,
+    String? institution,
+    String? education,
+    String? gradeLevel,
+    bool clearGradeLevel = false,
+    List<String>? expertiseSubjects,
+    List<String>? interestSubjects,
   }) async {
     user = {
       ...user!,
       'name': ?name,
       'bio': ?bio,
       'is_tutor': ?isTutor,
+      'institution': ?institution,
+      'education': ?education,
+      'grade_level': ?gradeLevel,
+      'expertise_subjects': ?expertiseSubjects,
+      'interest_subjects': ?interestSubjects,
     };
+    if (clearGradeLevel) {
+      user!['grade_level'] = null;
+    }
     return user!;
   }
 
@@ -67,10 +81,7 @@ class _FakeAuthRepository implements AuthRepository {
 
   @override
   Future<Map<String, dynamic>> deleteAvatar() async {
-    user = {
-      ...user!,
-      'avatar_url': null,
-    };
+    user = {...user!, 'avatar_url': null};
     return user!;
   }
 }
@@ -101,7 +112,10 @@ void main() {
     await Future<void>.delayed(Duration.zero);
 
     expect(repository.meCalls, 1);
-    expect(container.read(authStateProvider).value?['email'], 'siti@example.com');
+    expect(
+      container.read(authStateProvider).value?['email'],
+      'siti@example.com',
+    );
   });
 
   test('tanpa sesi tersimpan state menjadi null', () async {
@@ -120,10 +134,9 @@ void main() {
     container.read(authStateProvider.notifier);
     await Future<void>.delayed(Duration.zero);
 
-    await container.read(authStateProvider.notifier).signIn(
-          email: 'siti@example.com',
-          password: 'rahasia123',
-        );
+    await container
+        .read(authStateProvider.notifier)
+        .signIn(email: 'siti@example.com', password: 'rahasia123');
     expect(container.read(authStateProvider).value?['name'], 'Siti Rahma');
 
     await container.read(authStateProvider.notifier).updateTutor(true);
@@ -145,6 +158,36 @@ void main() {
     expect(container.read(authStateProvider).value, isNull);
   });
 
+  test('updateProfile menyimpan identitas, mode, dan mapel baru', () async {
+    final repository = _FakeAuthRepository(user: {..._user});
+    final container = containerWith(repository);
+
+    container.read(authStateProvider.notifier);
+    await Future<void>.delayed(Duration.zero);
+
+    await container
+        .read(authStateProvider.notifier)
+        .updateProfile(
+          name: 'Siti Baru',
+          bio: 'Suka belajar.',
+          institution: 'SMA Negeri 1',
+          education: 'S1 Pendidikan',
+          gradeLevel: 'sma',
+          expertiseSubjects: const ['MATEMATIKA', 'FISIKA'],
+          interestSubjects: const ['CODING'],
+        );
+
+    final user = container.read(authStateProvider).value!;
+
+    expect(user['name'], 'Siti Baru');
+    expect(user['bio'], 'Suka belajar.');
+    expect(user['institution'], 'SMA Negeri 1');
+    expect(user['education'], 'S1 Pendidikan');
+    expect(user['grade_level'], 'sma');
+    expect(user['expertise_subjects'], ['MATEMATIKA', 'FISIKA']);
+    expect(user['interest_subjects'], ['CODING']);
+  });
+
   test('uploadAvatar dan deleteAvatar memperbarui avatar_url state', () async {
     final repository = _FakeAuthRepository(user: {..._user});
     final container = containerWith(repository);
@@ -155,7 +198,8 @@ void main() {
     await container
         .read(authStateProvider.notifier)
         .uploadAvatar(Uint8List.fromList([1, 2, 3]));
-    final avatarUrl = container.read(authStateProvider).value?['avatar_url'] as String?;
+    final avatarUrl =
+        container.read(authStateProvider).value?['avatar_url'] as String?;
 
     expect(avatarUrl, startsWith('http://localhost:8000/api/avatars/1?'));
     expect(Uri.parse(avatarUrl!).queryParameters['v'], isNotNull);

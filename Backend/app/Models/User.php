@@ -19,6 +19,9 @@ use Laravel\Sanctum\HasApiTokens;
     'avatar_path',
     'is_tutor',
     'bio',
+    'institution',
+    'education',
+    'grade_level',
     'rating_avg',
     'rating_count',
 ])]
@@ -57,6 +60,48 @@ class User extends Authenticatable
     public function reviewsGiven(): HasMany
     {
         return $this->hasMany(Review::class, 'student_id');
+    }
+
+    public function userSubjects(): HasMany
+    {
+        return $this->hasMany(UserSubject::class);
+    }
+
+    /**
+     * Nilai mapel untuk satu jenis (expertise/interest) dalam urutan stabil.
+     *
+     * @return list<string>
+     */
+    public function subjectValues(string $kind): array
+    {
+        if ($this->relationLoaded('userSubjects')) {
+            return $this->userSubjects
+                ->where('kind', $kind)
+                ->sortBy('id')
+                ->pluck('subject')
+                ->values()
+                ->all();
+        }
+
+        return $this->userSubjects()
+            ->where('kind', $kind)
+            ->orderBy('id')
+            ->pluck('subject')
+            ->all();
+    }
+
+    /**
+     * Nama depan untuk tampilan ulasan publik.
+     */
+    public function firstName(): ?string
+    {
+        $name = trim((string) $this->name);
+
+        if ($name === '') {
+            return null;
+        }
+
+        return preg_split('/\s+/', $name)[0] ?? null;
     }
 
     /**

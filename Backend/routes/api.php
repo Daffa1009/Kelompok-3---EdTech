@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\AccountController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\AvatarController;
 use App\Http\Controllers\Api\ClassMessageController;
@@ -8,6 +9,8 @@ use App\Http\Controllers\Api\EnrollmentController;
 use App\Http\Controllers\Api\PaymentController;
 use App\Http\Controllers\Api\PingController;
 use App\Http\Controllers\Api\ReviewController;
+use App\Http\Controllers\Api\SubjectController;
+use App\Http\Controllers\Api\TutorController;
 use App\Http\Controllers\Api\VideoTokenController;
 use Illuminate\Support\Facades\Route;
 
@@ -20,12 +23,18 @@ Route::middleware('throttle:60,1')->group(function () {
     Route::post('/auth/login', [AuthController::class, 'login'])
         ->middleware('throttle:5,1,auth');
 
+    Route::get('/subjects', SubjectController::class);
+    Route::get('/tutors/{user}/reviews', [ReviewController::class, 'indexForTutor']);
+
     Route::post('/payments/midtrans/notification', [PaymentController::class, 'notification']);
 
     Route::middleware('auth:sanctum')->group(function () {
         Route::post('/auth/logout', [AuthController::class, 'logout']);
         Route::get('/me', [AuthController::class, 'me']);
         Route::patch('/me', [AuthController::class, 'updateMe']);
+        Route::get('/tutors/{user}', [TutorController::class, 'show']);
+        Route::get('/me/stats', [AccountController::class, 'stats']);
+        Route::get('/me/activity', [AccountController::class, 'activity']);
         Route::post('/me/avatar', [AvatarController::class, 'store'])
             ->middleware('throttle:avatar-upload');
         Route::delete('/me/avatar', [AvatarController::class, 'destroy']);

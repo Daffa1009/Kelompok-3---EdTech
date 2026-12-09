@@ -75,6 +75,7 @@ class SessionDetailScreen extends ConsumerWidget {
         ),
         data: (session) {
           final tutor = session['tutor'] as Map<String, dynamic>? ?? {};
+          final tutorId = tutor['id']?.toString();
           final tutorName = tutor['name'] as String? ?? 'Tutor';
           final tutorBio = tutor['bio'] as String? ?? 'Tutor Ajarin';
           final rating = (tutor['rating_avg'] as num?)?.toDouble() ?? 0.0;
@@ -112,7 +113,7 @@ class SessionDetailScreen extends ConsumerWidget {
           DateTime? st;
           if (stStr != null) st = DateTime.tryParse(stStr)?.toLocal();
           final dateFormatted = st != null
-              ? DateFormat('EEEE, dd MMM').format(st)
+              ? DateFormat('EEEE, dd MMM', 'id_ID').format(st)
               : 'Waktu belum ditentukan';
           final timeFormatted = st != null
               ? '${DateFormat('HH:mm').format(st)} - ${DateFormat('HH:mm').format(st.add(Duration(minutes: duration)))} WIB'
@@ -168,7 +169,7 @@ class SessionDetailScreen extends ConsumerWidget {
                   padding: const EdgeInsets.only(
                     left: 16,
                     right: 16,
-                    top: 8,
+                    top: 24,
                     bottom: 100,
                   ),
                   child: Column(
@@ -229,6 +230,9 @@ class SessionDetailScreen extends ConsumerWidget {
                       const SizedBox(height: 24),
                       NeoBox(
                         shadowOffset: 4,
+                        onTap: tutorId == null
+                            ? null
+                            : () => context.push('/tutor/$tutorId'),
                         child: Row(
                           children: [
                             UserAvatar(
@@ -249,6 +253,8 @@ class SessionDetailScreen extends ConsumerWidget {
                                       color: AppColors.black,
                                       fontWeight: FontWeight.bold,
                                     ),
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
                                   ),
                                   const SizedBox(height: 4),
                                   Row(
@@ -267,6 +273,15 @@ class SessionDetailScreen extends ConsumerWidget {
                                   ),
                                 ],
                               ),
+                            ),
+                            const SizedBox(width: 8),
+                            Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text('LIHAT PROFIL', style: AppText.labelSm),
+                                const SizedBox(height: 4),
+                                const Icon(Icons.arrow_forward, size: 18),
+                              ],
                             ),
                           ],
                         ),

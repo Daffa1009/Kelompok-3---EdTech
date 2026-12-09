@@ -34,11 +34,10 @@ class AuthRepository {
     required String email,
     required String password,
   }) async {
-    final data = await _client.post('/auth/register', data: {
-      'name': name,
-      'email': email,
-      'password': password,
-    });
+    final data = await _client.post(
+      '/auth/register',
+      data: {'name': name, 'email': email, 'password': password},
+    );
     return _persistAuthPayload(data);
   }
 
@@ -46,10 +45,10 @@ class AuthRepository {
     required String email,
     required String password,
   }) async {
-    final data = await _client.post('/auth/login', data: {
-      'email': email,
-      'password': password,
-    });
+    final data = await _client.post(
+      '/auth/login',
+      data: {'email': email, 'password': password},
+    );
     return _persistAuthPayload(data);
   }
 
@@ -83,16 +82,36 @@ class AuthRepository {
     }
   }
 
+  /// Perbarui profil. Field yang tidak dikirim tidak diubah backend, termasuk
+  /// daftar mapel. Kirim daftar kosong untuk menghapus semua mapel sejenis.
+  /// [clearGradeLevel] mengirim `grade_level: null` secara eksplisit.
   Future<Map<String, dynamic>> updateProfile({
     String? name,
     String? bio,
     bool? isTutor,
+    String? institution,
+    String? education,
+    String? gradeLevel,
+    bool clearGradeLevel = false,
+    List<String>? expertiseSubjects,
+    List<String>? interestSubjects,
   }) async {
-    final data = await _client.patch('/me', data: {
+    final payload = <String, dynamic>{
       'name': ?name,
       'bio': ?bio,
       'is_tutor': ?isTutor,
-    });
+      'institution': ?institution,
+      'education': ?education,
+      'grade_level': ?gradeLevel,
+      'expertise_subjects': ?expertiseSubjects,
+      'interest_subjects': ?interestSubjects,
+    };
+
+    if (clearGradeLevel) {
+      payload['grade_level'] = null;
+    }
+
+    final data = await _client.patch('/me', data: payload);
     return _userFrom(data);
   }
 

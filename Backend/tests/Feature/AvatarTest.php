@@ -46,8 +46,8 @@ class AvatarTest extends TestCase
             $response->assertJsonPath('data.avatar_url', $expectedUrl);
             $this->assertNotNull($user->avatar_path);
             $this->assertStringStartsWith('avatars/', $user->avatar_path);
-            Storage::disk('local')->assertExists($user->avatar_path);
-            Storage::disk('public')->assertMissing($user->avatar_path);
+            Storage::disk('public')->assertExists($user->avatar_path);
+            Storage::disk('local')->assertMissing($user->avatar_path);
         } finally {
             Carbon::setTestNow();
         }
@@ -107,7 +107,7 @@ class AvatarTest extends TestCase
             ->assertOk();
 
         $firstPath = $user->fresh()->avatar_path;
-        Storage::disk('local')->assertExists($firstPath);
+        Storage::disk('public')->assertExists($firstPath);
 
         $this->actingAs($user, 'sanctum')
             ->postJson('/api/me/avatar', [
@@ -117,8 +117,8 @@ class AvatarTest extends TestCase
 
         $secondPath = $user->fresh()->avatar_path;
         $this->assertNotSame($firstPath, $secondPath);
-        Storage::disk('local')->assertMissing($firstPath);
-        Storage::disk('local')->assertExists($secondPath);
+        Storage::disk('public')->assertMissing($firstPath);
+        Storage::disk('public')->assertExists($secondPath);
     }
 
     public function test_hapus_foto_menghapus_file_dan_mengosongkan_avatar(): void
@@ -132,7 +132,7 @@ class AvatarTest extends TestCase
             ->assertOk();
 
         $path = $user->fresh()->avatar_path;
-        Storage::disk('local')->assertExists($path);
+        Storage::disk('public')->assertExists($path);
 
         $this->actingAs($user, 'sanctum')
             ->deleteJson('/api/me/avatar')
@@ -141,7 +141,7 @@ class AvatarTest extends TestCase
             ->assertJsonPath('data.avatar_url', null);
 
         $this->assertNull($user->fresh()->avatar_path);
-        Storage::disk('local')->assertMissing($path);
+        Storage::disk('public')->assertMissing($path);
     }
 
     public function test_endpoint_publik_mengembalikan_foto_dengan_header_cache_dan_cors(): void
@@ -191,7 +191,7 @@ class AvatarTest extends TestCase
             ->assertOk();
 
         $this->assertSame($ownerPath, $owner->fresh()->avatar_path);
-        Storage::disk('local')->assertExists($ownerPath);
+        Storage::disk('public')->assertExists($ownerPath);
 
         $this->app['auth']->forgetGuards();
 

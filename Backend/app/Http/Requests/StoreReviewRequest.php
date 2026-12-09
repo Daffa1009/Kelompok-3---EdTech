@@ -28,8 +28,8 @@ class StoreReviewRequest extends FormRequest
             // Rating: wajib, angka bulat, 1-5 (bintang)
             'rating' => ['required', 'integer', 'min:1', 'max:5'],
 
-            // Komentar: boleh kosong, teks, maksimal 1000 karakter
-            'comment' => ['nullable', 'string', 'max:1000'],
+            // Komentar: boleh kosong, teks, maksimal 300 karakter
+            'comment' => ['nullable', 'string', 'max:300'],
         ];
     }
 
@@ -45,7 +45,7 @@ class StoreReviewRequest extends FormRequest
             'rating.integer' => 'Rating harus berupa angka.',
             'rating.min' => 'Rating minimal 1 bintang.',
             'rating.max' => 'Rating maksimal 5 bintang.',
-            'comment.max' => 'Komentar maksimal 1000 karakter.',
+            'comment.max' => 'Komentar maksimal 300 karakter.',
         ];
     }
 }

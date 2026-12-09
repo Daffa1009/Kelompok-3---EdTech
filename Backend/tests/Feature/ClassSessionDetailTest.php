@@ -32,7 +32,13 @@ class ClassSessionDetailTest extends TestCase
             'is_tutor' => true,
             'name' => 'Nadia Putri',
             'bio' => 'Pengajar bahasa Inggris.',
+            'institution' => 'SMA Negeri 3',
+            'education' => 'S1 Sastra Inggris',
             'rating_avg' => 4.7,
+        ]);
+        $tutor->userSubjects()->create([
+            'subject' => 'B. INGGRIS',
+            'kind' => 'expertise',
         ]);
         $session = ClassSession::factory()->create([
             'tutor_id' => $tutor->id,
@@ -45,6 +51,9 @@ class ClassSessionDetailTest extends TestCase
             ->assertJsonPath('data.id', $session->id)
             ->assertJsonPath('data.tutor.name', 'Nadia Putri')
             ->assertJsonPath('data.tutor.bio', 'Pengajar bahasa Inggris.')
+            ->assertJsonPath('data.tutor.institution', 'SMA Negeri 3')
+            ->assertJsonPath('data.tutor.education', 'S1 Sastra Inggris')
+            ->assertJsonPath('data.tutor.expertise_subjects', ['B. INGGRIS'])
             ->assertJsonPath('data.tutor.rating_avg', 4.7)
             ->assertJsonPath('data.quota', 8)
             ->assertJsonPath('data.enrolled_count', 0)

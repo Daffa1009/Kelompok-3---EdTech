@@ -10,6 +10,8 @@ use App\Http\Resources\UserResource;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\ValidationException;
 use Laravel\Sanctum\PersonalAccessToken;
@@ -22,7 +24,7 @@ class AuthController extends Controller
         $token = $user->createToken('auth_token')->plainTextToken;
 
         return response()->json([
-            'user' => (new UserResource($user))->resolve(),
+            'user' => (new UserResource($user->load('userSubjects')))->resolve(),
             'token' => $token,
         ], 201);
     }
@@ -40,7 +42,7 @@ class AuthController extends Controller
         $token = $user->createToken('auth_token')->plainTextToken;
 
         return response()->json([
-            'user' => (new UserResource($user))->resolve(),
+            'user' => (new UserResource($user->load('userSubjects')))->resolve(),
             'token' => $token,
         ]);
     }
@@ -60,18 +62,63 @@ class AuthController extends Controller
 
     public function me(Request $request): JsonResponse
     {
+        $user = $request->user()->load('userSubjects');
+
         return response()->json([
-            'data' => (new UserResource($request->user()))->resolve(),
+            'data' => (new UserResource($user))->resolve(),
         ]);
     }
 
+    /**
+     * Perbarui profil tanpa menghapus data mode lain. Array mapel hanya
+     * disentuh jika field-nya benar-benar dikirim.
+     */
     public function updateMe(UpdateProfileRequest $request): JsonResponse
     {
         $user = $request->user();
-        $user->update($request->validated());
+        $validated = $request->validated();
+
+        $subjectUpdates = [];
+
+        foreach (['expertise', 'interest'] as $kind) {
+            $field = $kind.'_subjects';
+
+            if (array_key_exists($field, $validated)) {
+                $subjectUpdates[$kind] = $validated[$field];
+            }
+        }
+
+        $profile = Arr::except($validated, [
+            'expertise_subjects',
+            'interest_subjects',
+        ]);
+
+        DB::transaction(function () use ($user, $profile, $subjectUpdates): void {
+            $user->update($profile);
+
+            foreach ($subjectUpdates as $kind => $subjects) {
+                $user->userSubjects()
+                    ->where('kind', $kind)
+                    ->delete();
+
+                if ($subjects === []) {
+                    continue;
+                }
+
+                $user->userSubjects()->createMany(
+                    array_map(
+                        fn (string $subject): array => [
+                            'subject' => $subject,
+                            'kind' => $kind,
+                        ],
+                        $subjects,
+                    ),
+                );
+            }
+        });
 
         return response()->json([
-            'data' => (new UserResource($user->fresh()))->resolve(),
+            'data' => (new UserResource($user->refresh()->load('userSubjects')))->resolve(),
         ]);
     }
 }

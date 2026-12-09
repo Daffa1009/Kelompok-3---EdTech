@@ -4,6 +4,8 @@ import 'package:go_router/go_router.dart';
 import '../../features/auth/auth_provider.dart';
 import '../../features/auth/login_screen.dart';
 import '../../features/account/account_screen.dart';
+import '../../features/account/account_activity_screen.dart';
+import '../../features/account/edit_profile_screen.dart';
 import '../../features/sessions/my_sessions_screen.dart';
 import '../../features/sessions/home_screen.dart';
 import '../../features/sessions/create_session_screen.dart';
@@ -13,6 +15,7 @@ import '../../features/live_class/live_classes_screen.dart';
 import '../../features/payment/checkout_screen.dart';
 import '../../features/payment/payment_status_screen.dart';
 import '../../features/reviews/review_form_screen.dart';
+import '../../features/tutors/tutor_profile_screen.dart';
 import 'app_shell.dart';
 
 final appRouterProvider = Provider<GoRouter>((ref) {
@@ -71,6 +74,23 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         ],
       ),
       GoRoute(
+        path: '/akun/edit',
+        builder: (context, state) => const EditProfileScreen(),
+      ),
+      GoRoute(
+        path: '/akun/aktivitas',
+        builder: (context, state) {
+          final extra = state.extra;
+          final params = extra is Map ? extra : const {};
+          final mode = params['mode'] == 'tutor' ? 'tutor' : 'student';
+          final kind = params['kind'] == 'reviews'
+              ? AccountActivityKind.reviews
+              : AccountActivityKind.sessions;
+
+          return AccountActivityScreen(mode: mode, kind: kind);
+        },
+      ),
+      GoRoute(
         path: '/buat-sesi',
         builder: (context, state) => const CreateSessionScreen(),
       ),
@@ -78,6 +98,11 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: '/sesi/:id',
         builder: (context, state) =>
             SessionDetailScreen(sessionId: state.pathParameters['id']!),
+      ),
+      GoRoute(
+        path: '/tutor/:id',
+        builder: (context, state) =>
+            TutorProfileScreen(tutorId: state.pathParameters['id']!),
       ),
       GoRoute(
         path: '/checkout/:id',

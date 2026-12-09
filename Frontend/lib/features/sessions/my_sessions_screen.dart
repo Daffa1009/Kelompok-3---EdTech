@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:intl/intl.dart';
 
 import '../../core/network/api_exception.dart';
 import '../../core/theme/app_colors.dart';
@@ -434,9 +435,7 @@ class _SessionCard extends StatelessWidget {
                 const Icon(Icons.calendar_today, size: 16),
                 const SizedBox(width: 4),
                 Text(
-                  '${startTime.day}/${startTime.month}/${startTime.year}  '
-                  '${startTime.hour.toString().padLeft(2, '0')}:'
-                  '${startTime.minute.toString().padLeft(2, '0')}',
+                  DateFormat('EEEE, dd MMM • HH:mm', 'id_ID').format(startTime),
                   style: AppText.bodyMd,
                 ),
                 const SizedBox(width: 16),

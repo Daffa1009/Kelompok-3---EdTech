@@ -16,6 +16,51 @@ use Illuminate\Support\Facades\DB;
 class ReviewController extends Controller
 {
     /**
+     * Ulasan publik milik seorang tutor. Dipakai halaman profil tutor.
+     */
+    public function indexForTutor(User $user): JsonResponse
+    {
+        abort_unless(
+            $user->is_tutor || $user->classSessions()->exists(),
+            404,
+        );
+
+        $reviews = Review::query()
+            ->whereHas(
+                'classSession',
+                fn ($query) => $query->where('tutor_id', $user->id),
+            )
+            ->with(['student:id,name', 'classSession:id,title'])
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->paginate(10)
+            ->withQueryString();
+
+        $data = $reviews->getCollection()
+            ->map(fn (Review $review): array => [
+                'id' => $review->id,
+                'class_session_id' => $review->class_session_id,
+                'class_session_title' => $review->classSession?->title,
+                'student_first_name' => $review->student?->firstName(),
+                'rating' => (int) $review->rating,
+                'comment' => $review->comment,
+                'created_at' => $review->created_at?->toIso8601String(),
+            ])
+            ->values()
+            ->all();
+
+        return response()->json([
+            'data' => $data,
+            'meta' => [
+                'current_page' => $reviews->currentPage(),
+                'per_page' => $reviews->perPage(),
+                'total' => $reviews->total(),
+                'last_page' => $reviews->lastPage(),
+            ],
+        ]);
+    }
+
+    /**
      * Hanya siswa dengan enrollment `confirmed`, sesi sudah `done`, dan satu
      * review per sesi. Setelah tersimpan, rating tutor dihitung ulang.
      */

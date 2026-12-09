@@ -125,6 +125,38 @@ class VideoTokenTest extends TestCase
             ->assertJsonPath('data.channel_name', 'ajarin-'.$session->id);
     }
 
+    public function test_token_pertama_siswa_mengisi_joined_at_dan_tidak_menimpanya(): void
+    {
+        $tutor = $this->tutor();
+        $student = $this->student();
+        $session = $this->makeSession($tutor);
+
+        $enrollment = Enrollment::factory()->create([
+            'class_session_id' => $session->id,
+            'student_id' => $student->id,
+            'status' => 'confirmed',
+            'joined_at' => null,
+        ]);
+
+        $this->actingAs($student, 'sanctum')
+            ->postJson("/api/class-sessions/{$session->id}/video-token")
+            ->assertOk();
+
+        $enrollment->refresh();
+        $this->assertNotNull($enrollment->joined_at);
+        $this->assertTrue($enrollment->joined_at->equalTo(Carbon::parse('2026-12-10 12:00:00')));
+
+        Carbon::setTestNow('2026-12-10 12:05:00');
+
+        $this->actingAs($student, 'sanctum')
+            ->postJson("/api/class-sessions/{$session->id}/video-token")
+            ->assertOk();
+
+        $this->assertTrue(
+            $enrollment->fresh()->joined_at->equalTo(Carbon::parse('2026-12-10 12:00:00')),
+        );
+    }
+
     public function test_respons_token_menyertakan_tutor_dan_siswa_confirmed_saja(): void
     {
         $tutor = $this->tutor();

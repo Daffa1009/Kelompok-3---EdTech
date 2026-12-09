@@ -116,6 +116,88 @@ class PublicClassSessionTest extends TestCase
             ->assertJsonPath('meta.current_page', 2);
     }
 
+    public function test_sesi_sesuai_minat_diurutkan_lebih_dulu_dan_ditandai_recommended(): void
+    {
+        $student = $this->student();
+        $student->userSubjects()->create([
+            'subject' => 'MATEMATIKA',
+            'kind' => 'interest',
+        ]);
+
+        $mathSoon = ClassSession::factory()->create([
+            'subject' => 'Matematika',
+            'start_time' => now()->addDays(2),
+        ]);
+        $mathLater = ClassSession::factory()->create([
+            'subject' => 'MATEMATIKA',
+            'start_time' => now()->addDays(3),
+        ]);
+        $fisika = ClassSession::factory()->create([
+            'subject' => 'Fisika',
+            'start_time' => now()->addDay(),
+        ]);
+
+        $this->actingAs($student, 'sanctum')
+            ->getJson('/api/class-sessions')
+            ->assertOk()
+            ->assertJsonCount(3, 'data')
+            ->assertJsonPath('data.0.id', $mathSoon->id)
+            ->assertJsonPath('data.0.recommended', true)
+            ->assertJsonPath('data.1.id', $mathLater->id)
+            ->assertJsonPath('data.1.recommended', true)
+            ->assertJsonPath('data.2.id', $fisika->id)
+            ->assertJsonPath('data.2.recommended', false);
+    }
+
+    public function test_alias_mapel_lama_tetap_dikenali_sebagai_rekomendasi(): void
+    {
+        $student = $this->student();
+        $student->userSubjects()->create([
+            'subject' => 'B. INGGRIS',
+            'kind' => 'interest',
+        ]);
+
+        $english = ClassSession::factory()->create([
+            'subject' => 'Bahasa Inggris',
+            'start_time' => now()->addDays(2),
+        ]);
+        ClassSession::factory()->create([
+            'subject' => 'Fisika',
+            'start_time' => now()->addDay(),
+        ]);
+
+        $this->actingAs($student, 'sanctum')
+            ->getJson('/api/class-sessions')
+            ->assertOk()
+            ->assertJsonPath('data.0.id', $english->id)
+            ->assertJsonPath('data.0.recommended', true);
+    }
+
+    public function test_filter_subject_tetap_bekerja_saat_ada_minat(): void
+    {
+        $student = $this->student();
+        $student->userSubjects()->create([
+            'subject' => 'MATEMATIKA',
+            'kind' => 'interest',
+        ]);
+
+        ClassSession::factory()->create([
+            'subject' => 'Matematika',
+            'start_time' => now()->addDay(),
+        ]);
+        $fisika = ClassSession::factory()->create([
+            'subject' => 'Fisika',
+            'start_time' => now()->addDays(2),
+        ]);
+
+        $this->actingAs($student, 'sanctum')
+            ->getJson('/api/class-sessions?subject=FISIKA')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $fisika->id)
+            ->assertJsonPath('data.0.recommended', false);
+    }
+
     public function test_resource_memuat_data_tutor_dan_sisa_kuota(): void
     {
         $student = $this->student();
@@ -123,8 +205,14 @@ class PublicClassSessionTest extends TestCase
             'is_tutor' => true,
             'name' => 'Raka Pratama',
             'bio' => 'Pengajar matematika.',
+            'institution' => 'SMA Negeri 2',
+            'education' => 'S1 Matematika',
             'rating_avg' => 4.8,
             'rating_count' => 21,
+        ]);
+        $tutor->userSubjects()->create([
+            'subject' => 'MATEMATIKA',
+            'kind' => 'expertise',
         ]);
 
         ClassSession::factory()->create([
@@ -138,6 +226,9 @@ class PublicClassSessionTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.0.tutor.name', 'Raka Pratama')
             ->assertJsonPath('data.0.tutor.bio', 'Pengajar matematika.')
+            ->assertJsonPath('data.0.tutor.institution', 'SMA Negeri 2')
+            ->assertJsonPath('data.0.tutor.education', 'S1 Matematika')
+            ->assertJsonPath('data.0.tutor.expertise_subjects', ['MATEMATIKA'])
             ->assertJsonPath('data.0.tutor.rating_avg', 4.8)
             ->assertJsonPath('data.0.tutor.rating_count', 21)
             ->assertJsonPath('data.0.sisa_kuota', 8)

@@ -72,9 +72,20 @@ class VideoTokenController extends Controller
                 ->orderBy('id'),
         ]);
 
+        $credentials = $agora->buildFor($classSession, $user);
+
+        // Tandai kehadiran pertama siswa. Tutor tidak punya baris enrollment.
+        if (! $isTutor) {
+            $classSession->enrollments()
+                ->where('student_id', $user->id)
+                ->where('status', 'confirmed')
+                ->whereNull('joined_at')
+                ->update(['joined_at' => now()]);
+        }
+
         return response()->json([
             'data' => [
-                ...$agora->buildFor($classSession, $user),
+                ...$credentials,
                 'participants' => [
                     'tutor' => [
                         'id' => $classSession->tutor->id,
