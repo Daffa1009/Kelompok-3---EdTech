@@ -47,9 +47,8 @@ class AjarinApp extends ConsumerWidget {
           if (kDebugMode)
             const Positioned(
               left: 0,
-              right: 0,
-              bottom: 0,
-              child: SafeArea(child: Center(child: ApiStatusBadge())),
+              top: 0,
+              child: SafeArea(child: ApiStatusBadge()),
             ),
         ],
       ),

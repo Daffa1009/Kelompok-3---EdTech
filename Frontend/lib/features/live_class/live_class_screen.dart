@@ -74,6 +74,10 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
 
   // Kontrol yang bisa disembunyikan otomatis.
   bool _controlsVisible = true;
+  // Auto-hide hanya dipicu ulang oleh interaksi pengguna. Dua flag ini
+  // membedakan sembunyi manual (handle) dari sembunyi karena timer.
+  bool _controlsPinned = false;
+  bool _controlsManuallyHidden = false;
   Timer? _controlsHideTimer;
   bool _participantsSheetOpen = false;
 
@@ -107,6 +111,7 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
   @override
   void initState() {
     super.initState();
+    FocusManager.instance.addListener(_handleFocusChange);
     _initAgora();
   }
 
@@ -457,6 +462,7 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
   void dispose() {
     _disposed = true;
     _leaving = true;
+    FocusManager.instance.removeListener(_handleFocusChange);
     _controlsHideTimer?.cancel();
     _sessionTimer?.cancel();
     _rejoinTimer?.cancel();
@@ -530,6 +536,8 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
       _sessionWarningShown = false;
       _sessionEndedShown = false;
       _controlsVisible = true;
+      _controlsPinned = false;
+      _controlsManuallyHidden = false;
     });
     _controlsHideTimer?.cancel();
     _sessionTimer?.cancel();
@@ -710,6 +718,7 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
     );
 
     _confirmExitOpen = false;
+    _refreshAutoHide();
 
     if (confirmed != true || !mounted) return;
 
@@ -724,8 +733,15 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
     return MediaQuery.sizeOf(context).width >= 900;
   }
 
-  bool get _panelOpen =>
-      _wideLayout ? _sidebarOpen : (_chatOpen || _participantsSheetOpen);
+  /// Panel samping desktop sengaja TIDAK masuk ke sini: panel Peserta/Chat
+  /// yang selalu terbuka tidak boleh menahan auto-hide. Yang menahan hanya
+  /// input chat yang sedang fokus, dialog/bottom sheet, atau mode kunci.
+  bool get _autoHideBlocked =>
+      _controlsPinned ||
+      _isTyping ||
+      _confirmExitOpen ||
+      _participantsSheetOpen ||
+      (!_wideLayout && _chatOpen);
 
   bool get _showReconnectBanner =>
       _reconnecting ||
@@ -735,18 +751,24 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
   void _scheduleControlsAutoHide() {
     _controlsHideTimer?.cancel();
 
-    if (_disposed || !mounted || _panelOpen) return;
+    if (_disposed || !mounted || _initializing) return;
+    if (_autoHideBlocked || _controlsManuallyHidden) return;
 
     _controlsHideTimer = Timer(_controlsAutoHideDelay, () {
-      if (_disposed || !mounted || _panelOpen) return;
+      if (_disposed || !mounted || _initializing) return;
+      if (_autoHideBlocked || _controlsManuallyHidden) return;
       setState(() {
         _controlsVisible = false;
+        _controlsManuallyHidden = false;
       });
     });
   }
 
-  void _revealControls() {
-    if (_disposed || !mounted) return;
+  /// Dipanggil HANYA dari interaksi pengguna (pointer, hover, tap, keyboard).
+  /// Callback Agora/polling/rebuild tidak boleh memanggil ini.
+  void _handleUserActivity() {
+    if (_disposed || !mounted || _initializing) return;
+    if (_controlsManuallyHidden || _controlsPinned) return;
 
     if (!_controlsVisible) {
       setState(() {
@@ -756,10 +778,15 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
     _scheduleControlsAutoHide();
   }
 
+  void _revealControls() => _handleUserActivity();
+
+  /// Setelah panel/sheet ditutup atau tab diganti: jadwalkan ulang auto-hide
+  /// tanpa memaksa bar muncul (kecuali memang sedang dikunci tampil).
   void _refreshAutoHide() {
-    if (_panelOpen) {
-      _controlsHideTimer?.cancel();
-      if (!_controlsVisible && mounted) {
+    if (_disposed || !mounted) return;
+
+    if (_controlsPinned) {
+      if (!_controlsVisible) {
         setState(() {
           _controlsVisible = true;
         });
@@ -767,7 +794,82 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
       return;
     }
 
+    if (_controlsManuallyHidden) return;
     _scheduleControlsAutoHide();
+  }
+
+  void _handleFocusChange() {
+    if (_disposed || !mounted || _initializing) return;
+
+    if (_autoHideBlocked) {
+      _controlsHideTimer?.cancel();
+    } else if (!_controlsManuallyHidden) {
+      _scheduleControlsAutoHide();
+    }
+  }
+
+  /// Handle manual: sembunyikan/tampilkan tanpa memedulikan timer. Sembunyi
+  /// manual hanya bisa dibuka lagi lewat handle ini.
+  void _handleControlsHandleTap() {
+    if (_disposed || !mounted || _initializing) return;
+
+    if (_controlsPinned) {
+      if (!_controlsVisible) {
+        setState(() {
+          _controlsVisible = true;
+        });
+      }
+      return;
+    }
+
+    _controlsHideTimer?.cancel();
+    setState(() {
+      if (_controlsVisible) {
+        _controlsVisible = false;
+        _controlsManuallyHidden = true;
+      } else {
+        _controlsVisible = true;
+        _controlsManuallyHidden = false;
+      }
+    });
+
+    if (_controlsVisible) {
+      _scheduleControlsAutoHide();
+    }
+  }
+
+  /// Toggle dari ketukan area video / shortcut K. Tidak menandai sembunyi
+  /// manual, jadi interaksi berikutnya tetap bisa memunculkan bar kembali.
+  void _toggleControlsByGesture() {
+    if (_disposed || !mounted || _initializing) return;
+    if (_controlsManuallyHidden || _controlsPinned) return;
+
+    _controlsHideTimer?.cancel();
+    if (_controlsVisible) {
+      setState(() {
+        _controlsVisible = false;
+      });
+      return;
+    }
+
+    _handleUserActivity();
+  }
+
+  void _toggleControlsPinned() {
+    if (_disposed || !mounted) return;
+
+    _controlsHideTimer?.cancel();
+    setState(() {
+      _controlsPinned = !_controlsPinned;
+      if (_controlsPinned) {
+        _controlsVisible = true;
+        _controlsManuallyHidden = false;
+      }
+    });
+
+    if (!_controlsPinned) {
+      _scheduleControlsAutoHide();
+    }
   }
 
   void _toggleFocusMode() {
@@ -999,6 +1101,10 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
     }
     if (key == LogicalKeyboardKey.keyF) {
       unawaited(_toggleFullscreen());
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.keyK) {
+      _toggleControlsByGesture();
       return KeyEventResult.handled;
     }
 
@@ -1657,147 +1763,186 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final short = constraints.maxHeight < 520;
+        // Badge debug global ada di pojok kiri atas; beri ruang agar tidak
+        // menutupi top bar maupun indikator status saat kontrol disembunyikan.
+        final debugTopInset = kDebugMode ? 36.0 : 0.0;
 
-        return Listener(
-          behavior: HitTestBehavior.translucent,
-          onPointerDown: (_) {
-            // Retry autoplay video web setelah interaksi pengguna.
-            ensureWebVideoPlayback();
-            _revealControls();
-          },
-          child: MouseRegion(
-            onHover: (_) => _revealControls(),
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                Positioned.fill(child: _buildStage()),
-                Positioned(
-                  top: 12,
-                  left: 12,
-                  right: 12,
-                  child: Column(
-                    children: [
-                      AnimatedSlide(
-                        offset: _controlsVisible
-                            ? Offset.zero
-                            : const Offset(0, -1.2),
-                        duration: const Duration(milliseconds: 180),
-                        curve: Curves.easeOut,
-                        child: AnimatedOpacity(
-                          opacity: _controlsVisible ? 1 : 0,
-                          duration: const Duration(milliseconds: 180),
-                          child: IgnorePointer(
-                            ignoring: !_controlsVisible,
-                            child: _buildTopBar(wide: wide),
-                          ),
-                        ),
-                      ),
-                      if (_showReconnectBanner) ...[
-                        const SizedBox(height: 8),
-                        _buildReconnectBanner(),
-                      ],
-                      if (_agoraError != null) ...[
-                        const SizedBox(height: 8),
-                        _buildAgoraErrorBanner(),
-                      ],
-                    ],
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            Positioned.fill(
+              child: Listener(
+                behavior: HitTestBehavior.translucent,
+                onPointerDown: (_) {
+                  // Retry autoplay video web setelah interaksi pengguna.
+                  ensureWebVideoPlayback();
+                  // Di mobile, ketukan video ditangani GestureDetector agar
+                  // bisa toggle. Jangan reveal di pointer-down supaya tap
+                  // pertama saat bar tersembunyi tidak langsung
+                  // menyembunyikannya lagi.
+                  if (!_isMobilePlatform) _handleUserActivity();
+                },
+                child: MouseRegion(
+                  onHover: (_) => _handleUserActivity(),
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: _isMobilePlatform ? _toggleControlsByGesture : null,
+                    child: _buildStage(),
                   ),
                 ),
-                AnimatedOpacity(
-                  opacity: _controlsVisible ? 0 : 1,
-                  duration: const Duration(milliseconds: 180),
-                  child: IgnorePointer(
-                    ignoring: _controlsVisible,
-                    child: Align(
-                      alignment: Alignment.topLeft,
-                      child: Padding(
-                        padding: const EdgeInsets.all(12),
-                        child: _buildHiddenStatusIndicator(),
-                      ),
-                    ),
-                  ),
-                ),
-                if (participant != null)
-                  Positioned(
-                    left: 12,
-                    right: 12,
-                    bottom: short ? 76 : 96,
-                    child: Row(
-                      children: [
-                        Flexible(
-                          child: _nameBadge(
-                            stageIsSelf ? 'Kamu' : participant.name,
-                            audioOn: state?.audioOn ?? false,
-                            isTutor: stageIsTutor,
-                            isSelf: stageIsSelf,
-                          ),
-                        ),
-                        if (_pinnedUid != null) ...[
-                          const SizedBox(width: 8),
-                          Tooltip(
-                            message: 'Kembali ke tutor',
-                            child: GestureDetector(
-                              onTap: () => _togglePin(_pinnedUid!),
-                              child: _badge(
-                                'PIN',
-                                color: AppColors.primary,
-                              ),
-                            ),
-                          ),
-                        ],
-                        if (speaking) ...[
-                          const SizedBox(width: 8),
-                          _badge('BICARA', color: AppColors.success),
-                        ],
-                      ],
-                    ),
-                  ),
-                if (showSelfPreview)
-                  Positioned(
-                    top: short ? 66 : 72,
-                    right: 12,
-                    width: short ? 104 : 128,
-                    height: short ? 68 : 84,
-                    child: _buildSelfPreview(),
-                  ),
-                if (!_focusMode && !wide && tiles.isNotEmpty)
-                  Positioned(
-                    left: 12,
-                    right: 12,
-                    bottom: short ? 108 : 148,
-                    child: SizedBox(
-                      height: short ? 64 : 76,
-                      child: _buildMiniTileStrip(tiles),
-                    ),
-                  ),
-                Positioned(
-                  left: 12,
-                  right: 12,
-                  bottom: short ? 8 : 12,
-                  child: Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 620),
-                      child: AnimatedSlide(
-                        offset: _controlsVisible
-                            ? Offset.zero
-                            : const Offset(0, 0.6),
-                        duration: const Duration(milliseconds: 180),
-                        curve: Curves.easeOut,
-                        child: AnimatedOpacity(
-                          opacity: _controlsVisible ? 1 : 0,
-                          duration: const Duration(milliseconds: 180),
-                          child: IgnorePointer(
-                            ignoring: !_controlsVisible,
-                            child: _buildControls(),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
+              ),
             ),
-          ),
+            Positioned(
+              top: 12 + debugTopInset,
+              left: 12,
+              right: 12,
+              child: Column(
+                children: [
+                  AnimatedSlide(
+                    offset: _controlsVisible
+                        ? Offset.zero
+                        : const Offset(0, -1.2),
+                    duration: const Duration(milliseconds: 200),
+                    curve: Curves.easeOut,
+                    child: AnimatedOpacity(
+                      opacity: _controlsVisible ? 1 : 0,
+                      duration: const Duration(milliseconds: 200),
+                      child: IgnorePointer(
+                        ignoring: !_controlsVisible,
+                        child: MouseRegion(
+                          onHover: (_) => _handleUserActivity(),
+                          child: _buildTopBar(wide: wide),
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (_showReconnectBanner) ...[
+                    const SizedBox(height: 8),
+                    _buildReconnectBanner(),
+                  ],
+                  if (_agoraError != null) ...[
+                    const SizedBox(height: 8),
+                    _buildAgoraErrorBanner(),
+                  ],
+                ],
+              ),
+            ),
+            AnimatedOpacity(
+              opacity: _controlsVisible ? 0 : 1,
+              duration: const Duration(milliseconds: 200),
+              child: IgnorePointer(
+                ignoring: _controlsVisible,
+                child: Align(
+                  alignment: Alignment.topLeft,
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      12,
+                      12 + debugTopInset,
+                      12,
+                      12,
+                    ),
+                    child: _buildHiddenStatusIndicator(),
+                  ),
+                ),
+              ),
+            ),
+            if (participant != null)
+              Positioned(
+                left: 12,
+                right: 12,
+                bottom: short ? 76 : 96,
+                child: Row(
+                  children: [
+                    Flexible(
+                      child: _nameBadge(
+                        stageIsSelf ? 'Kamu' : participant.name,
+                        audioOn: state?.audioOn ?? false,
+                        isTutor: stageIsTutor,
+                        isSelf: stageIsSelf,
+                      ),
+                    ),
+                    if (_pinnedUid != null) ...[
+                      const SizedBox(width: 8),
+                      Tooltip(
+                        message: 'Kembali ke tutor',
+                        child: GestureDetector(
+                          onTap: () => _togglePin(_pinnedUid!),
+                          child: _badge('PIN', color: AppColors.primary),
+                        ),
+                      ),
+                    ],
+                    if (speaking) ...[
+                      const SizedBox(width: 8),
+                      _badge('BICARA', color: AppColors.success),
+                    ],
+                  ],
+                ),
+              ),
+            if (showSelfPreview)
+              Positioned(
+                top: (short ? 66 : 72) + debugTopInset,
+                right: 12,
+                width: short ? 104 : 128,
+                height: short ? 68 : 84,
+                child: _buildSelfPreview(),
+              ),
+            if (!_focusMode && !wide && tiles.isNotEmpty)
+              Positioned(
+                left: 12,
+                right: 12,
+                bottom: short ? 108 : 148,
+                child: SizedBox(
+                  height: short ? 64 : 76,
+                  child: _buildMiniTileStrip(tiles),
+                ),
+              ),
+            Positioned(
+              left: 12,
+              right: 12,
+              bottom: short ? 8 : 12,
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 620),
+                  child: AnimatedSlide(
+                    offset: _controlsVisible
+                        ? Offset.zero
+                        : const Offset(0, 0.6),
+                    duration: const Duration(milliseconds: 200),
+                    curve: Curves.easeOut,
+                    child: AnimatedOpacity(
+                      opacity: _controlsVisible ? 1 : 0,
+                      duration: const Duration(milliseconds: 200),
+                      child: IgnorePointer(
+                        ignoring: !_controlsVisible,
+                        child: MouseRegion(
+                          onHover: (_) => _handleUserActivity(),
+                          child: _buildControls(),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            // Handle manual yang selalu terlihat. Saat bar tampil ia
+            // duduk tepat di atas bar; saat tersembunyi menjadi pil
+            // kecil di tepi bawah.
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: AnimatedPadding(
+                duration: const Duration(milliseconds: 200),
+                curve: Curves.easeOut,
+                padding: EdgeInsets.only(
+                  bottom: _controlsVisible
+                      ? (short ? 70 : 74)
+                      : (short ? 2 : 6),
+                ),
+                child: Center(child: _buildControlsHandle()),
+              ),
+            ),
+          ],
         );
       },
     );
@@ -2737,6 +2882,50 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
     );
   }
 
+  Widget _buildControlsHandle() {
+    final hidden = !_controlsVisible;
+
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: _handleControlsHandleTap,
+      child: Tooltip(
+        message: hidden ? 'Tampilkan kontrol' : 'Sembunyikan kontrol',
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOut,
+          padding: EdgeInsets.symmetric(
+            horizontal: hidden ? 16 : 22,
+            vertical: hidden ? 5 : 3,
+          ),
+          decoration: BoxDecoration(
+            color: AppColors.white,
+            border: Border.all(color: AppColors.black, width: hidden ? 2 : 3),
+            borderRadius: BorderRadius.circular(999),
+            boxShadow: hidden
+                ? const []
+                : const [
+                    BoxShadow(color: AppColors.black, offset: Offset(3, 3)),
+                  ],
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                hidden ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down,
+                size: 18,
+                color: AppColors.black,
+              ),
+              if (_controlsPinned) ...[
+                const SizedBox(width: 4),
+                const Icon(Icons.push_pin, size: 12, color: AppColors.black),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildControls() {
     final tooltips = _isDesktopPlatform;
     const size = 44.0;
@@ -2809,6 +2998,16 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
         color: _focusMode ? AppColors.secondary : AppColors.white,
         size: size,
         onTap: _toggleFocusMode,
+      ),
+      _ControlButton(
+        icon: _controlsPinned ? Icons.push_pin : Icons.push_pin_outlined,
+        label: _controlsPinned ? 'Aktifkan auto-hide' : 'Kunci tampil',
+        tooltip: tooltips
+            ? (_controlsPinned ? 'Aktifkan auto-hide' : 'Kunci tampil')
+            : null,
+        color: _controlsPinned ? AppColors.secondary : AppColors.white,
+        size: size,
+        onTap: _toggleControlsPinned,
       ),
       if (isWebFullscreenSupported)
         _ControlButton(
