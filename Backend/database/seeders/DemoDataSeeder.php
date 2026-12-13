@@ -4,38 +4,78 @@ namespace Database\Seeders;
 
 use App\Models\ClassSession;
 use App\Models\User;
+use App\Models\UserSubject;
 use Illuminate\Database\Seeder;
 
 /**
- * Data demo lokal: 2 tutor + sesi lintas mapel.
+ * Data demo inti: 4 akun (3 tutor + 1 siswa) dan 13 sesi.
+ *
+ * Dipasangkan dengan {@see TestingSeeder} (3 akun + 2 sesi testing) sehingga
+ * totalnya 7 akun dan 15 sesi, lalu diperkaya oleh {@see DemoActivitySeeder}
+ * (pendaftaran, pembayaran, rating, dan chat kelas live).
  *
  * Idempotent: dijalankan berulang tidak membuat duplikat. Jadwal digeser
- * relatif terhadap waktu sekarang supaya selalu tampil sebagai sesi mendatang.
+ * relatif terhadap waktu sekarang supaya selalu ada sesi mendatang, sesi live,
+ * sesi selesai, dan satu sesi yang dibatalkan.
  */
 class DemoDataSeeder extends Seeder
 {
+    /**
+     * @var list<array{
+     *     key: string,
+     *     email: string,
+     *     name: string,
+     *     bio: string,
+     *     institution: string,
+     *     education: string,
+     *     subjects: list<string>
+     * }>
+     */
+    private const TUTORS = [
+        [
+            'key' => 'raka',
+            'email' => 'demo.tutor1@ajarin.test',
+            'name' => 'Raka Pratama',
+            'bio' => 'Alumni Teknik Informatika UI. Mengajar Matematika dan Fisika dengan pendekatan latihan soal bertahap.',
+            'institution' => 'Universitas Indonesia',
+            'education' => 'S1 Teknik Informatika',
+            'subjects' => ['MATEMATIKA', 'FISIKA'],
+        ],
+        [
+            'key' => 'nadia',
+            'email' => 'demo.tutor2@ajarin.test',
+            'name' => 'Nadia Putri',
+            'bio' => 'Pengajar Bahasa Inggris dan Kimia. Suka kelas diskusi santai dengan latihan percakapan langsung.',
+            'institution' => 'Universitas Gadjah Mada',
+            'education' => 'S1 Pendidikan Bahasa Inggris',
+            'subjects' => ['B. INGGRIS', 'KIMIA'],
+        ],
+        [
+            'key' => 'bagas',
+            'email' => 'demo.tutor3@ajarin.test',
+            'name' => 'Bagas Saputra',
+            'bio' => 'Software engineer yang mengajar Coding dan Matematika untuk pemula sampai tingkat olimpiade.',
+            'institution' => 'Institut Teknologi Bandung',
+            'education' => 'S1 Teknik Elektro',
+            'subjects' => ['CODING', 'MATEMATIKA'],
+        ],
+    ];
+
     public function run(): void
     {
-        $tutors = [
-            [
-                'email' => 'demo.tutor1@ajarin.test',
-                'name' => 'Raka Pratama',
-                'bio' => 'Alumni Teknik Informatika, pengajar Matematika & Coding.',
-                'rating_avg' => 4.9,
-                'rating_count' => 128,
-            ],
-            [
-                'email' => 'demo.tutor2@ajarin.test',
-                'name' => 'Nadia Putri',
-                'bio' => 'Pengajar Bahasa Inggris & Sains dengan metode diskusi santai.',
-                'rating_avg' => 4.7,
-                'rating_count' => 86,
-            ],
-        ];
+        $tutors = $this->seedTutors();
+        $this->seedDemoStudent();
+        $this->seedSessions($tutors);
+    }
 
-        $createdTutors = [];
+    /**
+     * @return array<string, User>
+     */
+    private function seedTutors(): array
+    {
+        $created = [];
 
-        foreach ($tutors as $data) {
+        foreach (self::TUTORS as $data) {
             $tutor = User::updateOrCreate(
                 ['email' => $data['email']],
                 [
@@ -43,116 +83,213 @@ class DemoDataSeeder extends Seeder
                     'password' => 'rahasia123',
                     'is_tutor' => true,
                     'bio' => $data['bio'],
+                    'institution' => $data['institution'],
+                    'education' => $data['education'],
                 ],
             );
 
-            $tutor->forceFill([
-                'rating_avg' => $data['rating_avg'],
-                'rating_count' => $data['rating_count'],
-            ])->save();
+            foreach ($data['subjects'] as $subject) {
+                UserSubject::firstOrCreate([
+                    'user_id' => $tutor->id,
+                    'subject' => $subject,
+                    'kind' => 'expertise',
+                ]);
+            }
 
-            $createdTutors[] = $tutor;
+            $created[$data['key']] = $tutor;
         }
 
+        return $created;
+    }
+
+    private function seedDemoStudent(): void
+    {
+        $student = User::updateOrCreate(
+            ['email' => 'demo.siswa1@ajarin.test'],
+            [
+                'name' => 'Salsabila Rahma',
+                'password' => 'rahasia123',
+                'is_tutor' => false,
+                'bio' => 'Siswa kelas 12 yang sedang mempersiapkan UTBK.',
+                'institution' => 'SMAN 1 Jakarta',
+                'grade_level' => 'Kelas 12',
+            ],
+        );
+
+        foreach (['MATEMATIKA', 'B. INGGRIS'] as $subject) {
+            UserSubject::firstOrCreate([
+                'user_id' => $student->id,
+                'subject' => $subject,
+                'kind' => 'interest',
+            ]);
+        }
+    }
+
+    /**
+     * @param  array<string, User>  $tutors
+     */
+    private function seedSessions(array $tutors): void
+    {
         $sessions = [
             [
-                'tutor' => 0,
+                'tutor' => 'raka',
+                'title' => 'Kelas Live: Bahas Soal UTBK Matematika',
+                'subject' => 'MATEMATIKA',
+                'description' => 'Pembahasan soal UTBK yang sedang berlangsung. Masuk kelas untuk ikut latihan dan bertanya langsung.',
+                'start_time' => fn () => now()->subMinutes(10)->setSecond(0),
+                'duration_minutes' => 90,
+                'quota' => 20,
+                'price' => 0,
+                'status' => 'scheduled',
+            ],
+            [
+                'tutor' => 'raka',
                 'title' => 'Aljabar Linear: Matriks & Vektor',
-                'subject' => 'Matematika',
+                'subject' => 'MATEMATIKA',
                 'description' => 'Latihan soal matriks, determinan, dan vektor dengan pembahasan langkah demi langkah.',
-                'start_time' => now()->addDays(1)->setTime(19, 0),
+                'start_time' => fn () => now()->addDays(3)->setTime(19, 0),
                 'duration_minutes' => 90,
                 'quota' => 10,
                 'price' => 45000,
+                'status' => 'scheduled',
             ],
             [
-                'tutor' => 0,
+                'tutor' => 'raka',
                 'title' => 'Fisika: Hukum Newton Intensif',
-                'subject' => 'Fisika',
+                'subject' => 'FISIKA',
                 'description' => 'Bedah konsep gaya, percepatan, dan penerapannya dalam soal cerita.',
-                'start_time' => now()->addDays(2)->setTime(16, 0),
+                'start_time' => fn () => now()->addDays(5)->setTime(16, 0),
                 'duration_minutes' => 60,
                 'quota' => 12,
                 'price' => 35000,
+                'status' => 'scheduled',
             ],
             [
-                'tutor' => 0,
-                'title' => 'Persiapan UTBK Matematika',
-                'subject' => 'Matematika',
-                'description' => 'Strategi mengerjakan soal UTBK dengan waktu terbatas.',
-                'start_time' => now()->addDays(4)->setTime(10, 0),
-                'duration_minutes' => 120,
-                'quota' => 20,
-                'price' => 75000,
-            ],
-            [
-                'tutor' => 0,
-                'title' => 'Coding Python untuk Pemula',
-                'subject' => 'Coding',
-                'description' => 'Mulai dari nol: variabel, percabangan, perulangan, dan proyek kecil.',
-                'start_time' => now()->addDays(6)->setTime(13, 0),
+                'tutor' => 'raka',
+                'title' => 'Kalkulus: Limit & Turunan',
+                'subject' => 'MATEMATIKA',
+                'description' => 'Materi limit fungsi dan aturan turunan untuk persiapan ujian semester.',
+                'start_time' => fn () => now()->subDays(3)->setTime(19, 0),
                 'duration_minutes' => 90,
-                'quota' => 15,
-                'price' => 0,
+                'quota' => 10,
+                'price' => 45000,
+                'status' => 'scheduled',
             ],
             [
-                'tutor' => 1,
+                'tutor' => 'raka',
+                'title' => 'Fisika: Energi & Momentum',
+                'subject' => 'FISIKA',
+                'description' => 'Hukum kekekalan energi dan momentum dengan simulasi soal sehari-hari.',
+                'start_time' => fn () => now()->subDays(8)->setTime(16, 0),
+                'duration_minutes' => 90,
+                'quota' => 12,
+                'price' => 40000,
+                'status' => 'scheduled',
+            ],
+            [
+                'tutor' => 'nadia',
                 'title' => 'English Conversation Practice',
-                'subject' => 'B. Inggris',
+                'subject' => 'B. INGGRIS',
                 'description' => 'Latihan percakapan sehari-hari dalam kelompok kecil yang suportif.',
-                'start_time' => now()->addDays(1)->setTime(18, 30),
+                'start_time' => fn () => now()->addDays(4)->setTime(18, 30),
                 'duration_minutes' => 60,
                 'quota' => 8,
                 'price' => 30000,
+                'status' => 'scheduled',
             ],
             [
-                'tutor' => 1,
+                'tutor' => 'nadia',
                 'title' => 'Grammar Tenses Tanpa Drama',
-                'subject' => 'B. Inggris',
-                'description' => 'Pahami 12 tenses dengan pola yang mudah diingat.',
-                'start_time' => now()->addDays(3)->setTime(15, 0),
+                'subject' => 'B. INGGRIS',
+                'description' => 'Pahami 12 tenses dengan pola yang mudah diingat dan latihan singkat.',
+                'start_time' => fn () => now()->addDays(6)->setTime(15, 0),
                 'duration_minutes' => 75,
                 'quota' => 12,
                 'price' => 25000,
+                'status' => 'scheduled',
             ],
             [
-                'tutor' => 1,
+                'tutor' => 'nadia',
                 'title' => 'Kimia Organik Dasar',
-                'subject' => 'Kimia',
+                'subject' => 'KIMIA',
                 'description' => 'Gugus fungsi, tata nama, dan reaksi dasar senyawa organik.',
-                'start_time' => now()->addDays(5)->setTime(9, 0),
+                'start_time' => fn () => now()->addDays(8)->setTime(9, 0),
                 'duration_minutes' => 90,
                 'quota' => 10,
                 'price' => 40000,
+                'status' => 'scheduled',
             ],
             [
-                'tutor' => 1,
-                'title' => 'Biologi Sel & Genetika',
-                'subject' => 'Biologi',
-                'description' => 'Struktur sel, pembelahan, dan dasar pewarisan sifat.',
-                'start_time' => now()->addDays(7)->setTime(14, 0),
+                'tutor' => 'nadia',
+                'title' => 'IELTS Speaking Clinic',
+                'subject' => 'B. INGGRIS',
+                'description' => 'Simulasi sesi speaking IELTS dengan umpan balik pronunciation dan fluency.',
+                'start_time' => fn () => now()->addDays(10)->setTime(13, 0),
+                'duration_minutes' => 60,
+                'quota' => 6,
+                'price' => 60000,
+                'status' => 'scheduled',
+            ],
+            [
+                'tutor' => 'nadia',
+                'title' => 'Kimia: Stoikiometri',
+                'subject' => 'KIMIA',
+                'description' => 'Perhitungan mol, massa, dan volume dalam reaksi kimia.',
+                'start_time' => fn () => now()->subDays(5)->setTime(9, 0),
+                'duration_minutes' => 90,
+                'quota' => 10,
+                'price' => 35000,
+                'status' => 'scheduled',
+            ],
+            [
+                'tutor' => 'bagas',
+                'title' => 'Coding Python untuk Pemula',
+                'subject' => 'CODING',
+                'description' => 'Mulai dari nol: variabel, percabangan, perulangan, dan proyek kecil. Gratis untuk pemula.',
+                'start_time' => fn () => now()->addDays(3)->setTime(13, 0),
                 'duration_minutes' => 90,
                 'quota' => 15,
                 'price' => 0,
+                'status' => 'scheduled',
+            ],
+            [
+                'tutor' => 'bagas',
+                'title' => 'Logika Matematika & Himpunan',
+                'subject' => 'MATEMATIKA',
+                'description' => 'Logika proposisi, kuantor, dan operasi himpunan untuk persiapan kuliah.',
+                'start_time' => fn () => now()->subDays(2)->setTime(19, 0),
+                'duration_minutes' => 90,
+                'quota' => 10,
+                'price' => 55000,
+                'status' => 'scheduled',
+            ],
+            [
+                'tutor' => 'bagas',
+                'title' => 'Web Dasar: HTML & CSS',
+                'subject' => 'CODING',
+                'description' => 'Membangun halaman web pertama dengan HTML dan CSS. Sesi ini dibatalkan karena tutor berhalangan.',
+                'start_time' => fn () => now()->addDays(9)->setTime(19, 0),
+                'duration_minutes' => 120,
+                'quota' => 12,
+                'price' => 50000,
+                'status' => 'cancelled',
             ],
         ];
 
         foreach ($sessions as $session) {
-            $tutor = $createdTutors[$session['tutor']];
-
             ClassSession::updateOrCreate(
                 [
-                    'tutor_id' => $tutor->id,
+                    'tutor_id' => $tutors[$session['tutor']]->id,
                     'title' => $session['title'],
                 ],
                 [
                     'subject' => $session['subject'],
                     'description' => $session['description'],
-                    'start_time' => $session['start_time'],
+                    'start_time' => ($session['start_time'])(),
                     'duration_minutes' => $session['duration_minutes'],
                     'quota' => $session['quota'],
                     'price' => $session['price'],
-                    'status' => 'scheduled',
+                    'status' => $session['status'],
                 ],
             );
         }

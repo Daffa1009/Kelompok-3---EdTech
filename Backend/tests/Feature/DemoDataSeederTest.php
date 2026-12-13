@@ -16,14 +16,22 @@ class DemoDataSeederTest extends TestCase
     {
         $this->seed(DemoDataSeeder::class);
 
-        $this->assertSame(2, User::where('is_tutor', true)->count());
-        $this->assertSame(8, ClassSession::count());
-        $this->assertSame(8, ClassSession::where('start_time', '>', now())->count());
-        $this->assertSame(8, ClassSession::where('status', 'scheduled')->count());
+        $this->assertSame(4, User::count());
+        $this->assertSame(3, User::where('is_tutor', true)->count());
+        $this->assertSame(1, User::where('is_tutor', false)->count());
+        $this->assertSame(13, ClassSession::count());
+        $this->assertSame(12, ClassSession::where('status', 'scheduled')->count());
+        $this->assertSame(1, ClassSession::where('status', 'cancelled')->count());
+
+        $sessions = ClassSession::all();
+        $this->assertSame(7, $sessions->where('status', 'scheduled')->count());
+        $this->assertSame(1, $sessions->where('status', 'live')->count());
+        $this->assertSame(4, $sessions->where('status', 'done')->count());
+        $this->assertSame(1, $sessions->where('status', 'cancelled')->count());
 
         $this->seed(DemoDataSeeder::class);
 
-        $this->assertSame(2, User::where('is_tutor', true)->count());
-        $this->assertSame(8, ClassSession::count());
+        $this->assertSame(4, User::count());
+        $this->assertSame(13, ClassSession::count());
     }
 }
