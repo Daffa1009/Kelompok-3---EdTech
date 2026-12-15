@@ -28,11 +28,47 @@ class _FakeAuthRepository implements AuthRepository {
   }
 
   @override
-  Future<Map<String, dynamic>> register({
+  Future<Map<String, dynamic>> registerStudent({
     required String name,
     required String email,
     required String password,
   }) async {
+    return user ??
+        {
+          'id': 2,
+          'name': name,
+          'email': email,
+          'role': 'student',
+          'tutor_status': null,
+        };
+  }
+
+  @override
+  Future<Map<String, dynamic>> registerTutor({
+    required String name,
+    required String email,
+    required String password,
+    required String institution,
+    required String education,
+    required String bio,
+    required List<String> expertiseSubjects,
+  }) async {
+    return {
+      'id': 3,
+      'name': name,
+      'email': email,
+      'role': 'tutor',
+      'tutor_status': 'pending',
+      'institution': institution,
+      'education': education,
+      'bio': bio,
+      'expertise_subjects': expertiseSubjects,
+    };
+  }
+
+  @override
+  Future<Map<String, dynamic>> resubmitTutor() async {
+    user = {...user!, 'tutor_status': 'pending', 'rejection_reason': null};
     return user!;
   }
 
@@ -45,7 +81,6 @@ class _FakeAuthRepository implements AuthRepository {
   Future<Map<String, dynamic>> updateProfile({
     String? name,
     String? bio,
-    bool? isTutor,
     String? institution,
     String? education,
     String? gradeLevel,
@@ -57,7 +92,6 @@ class _FakeAuthRepository implements AuthRepository {
       ...user!,
       'name': ?name,
       'bio': ?bio,
-      'is_tutor': ?isTutor,
       'institution': ?institution,
       'education': ?education,
       'grade_level': ?gradeLevel,
@@ -90,7 +124,8 @@ const _user = {
   'id': 1,
   'name': 'Siti Rahma',
   'email': 'siti@example.com',
-  'is_tutor': false,
+  'role': 'student',
+  'tutor_status': null,
 };
 
 void main() {
@@ -127,7 +162,7 @@ void main() {
     expect(container.read(authStateProvider).value, isNull);
   });
 
-  test('login menyimpan user dan updateTutor memperbarui profil', () async {
+  test('login menyimpan user sesuai profil backend', () async {
     final repository = _FakeAuthRepository(user: {..._user});
     final container = containerWith(repository);
 
@@ -137,12 +172,37 @@ void main() {
     await container
         .read(authStateProvider.notifier)
         .signIn(email: 'siti@example.com', password: 'rahasia123');
-    expect(container.read(authStateProvider).value?['name'], 'Siti Rahma');
 
-    await container.read(authStateProvider.notifier).updateTutor(true);
-    expect(container.read(authStateProvider).value?['is_tutor'], isTrue);
-    expect(container.read(currentUserProvider)?['is_tutor'], isTrue);
-    expect(container.read(profileProvider).value?['is_tutor'], isTrue);
+    final user = container.read(authStateProvider).value;
+
+    expect(user?['name'], 'Siti Rahma');
+    expect(user?['role'], 'student');
+    expect(container.read(currentUserProvider)?['role'], 'student');
+    expect(container.read(profileProvider).value?['role'], 'student');
+  });
+
+  test('signUpTutor mengembalikan akun pending tanpa login otomatis', () async {
+    final repository = _FakeAuthRepository();
+    final container = containerWith(repository);
+
+    container.read(authStateProvider.notifier);
+    await Future<void>.delayed(Duration.zero);
+
+    final tutor = await container
+        .read(authStateProvider.notifier)
+        .signUpTutor(
+          email: 'tutor@example.com',
+          password: 'rahasia123',
+          fullName: 'Budi Tutor',
+          institution: 'Universitas Indonesia',
+          education: 'S1 Matematika',
+          bio: 'Mengajar matematika untuk siswa SMA sejak lima tahun lalu.',
+          expertiseSubjects: const ['MATEMATIKA'],
+        );
+
+    expect(tutor['role'], 'tutor');
+    expect(tutor['tutor_status'], 'pending');
+    expect(container.read(authStateProvider).value, isNull);
   });
 
   test('logout membersihkan state', () async {
@@ -158,7 +218,7 @@ void main() {
     expect(container.read(authStateProvider).value, isNull);
   });
 
-  test('updateProfile menyimpan identitas, mode, dan mapel baru', () async {
+  test('updateProfile menyimpan identitas dan mapel baru', () async {
     final repository = _FakeAuthRepository(user: {..._user});
     final container = containerWith(repository);
 

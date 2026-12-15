@@ -8,6 +8,7 @@ import '../../core/theme/neo_box.dart';
 import '../../core/widgets/responsive_content.dart';
 import '../../core/widgets/user_avatar.dart';
 import '../auth/auth_provider.dart';
+import '../auth/user_role.dart';
 import 'public_sessions_provider.dart';
 
 import 'package:intl/intl.dart';
@@ -383,8 +384,8 @@ class _SessionList extends ConsumerWidget {
             ? contentWidth - horizontalPadding
             : (contentWidth - horizontalPadding - spacing * (columns - 1)) /
                   columns;
-        final showRecommendation =
-            ref.watch(currentUserProvider)?['is_tutor'] != true;
+        final showRecommendation = !userRoleOf(ref.watch(currentUserProvider))
+            .isTutor;
 
         return SliverPadding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),

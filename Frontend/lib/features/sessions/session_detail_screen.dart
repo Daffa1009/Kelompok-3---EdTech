@@ -9,6 +9,8 @@ import '../../core/theme/app_text_styles.dart';
 import '../../core/theme/neo_box.dart';
 import '../../core/widgets/responsive_content.dart';
 import '../../core/widgets/user_avatar.dart';
+import '../auth/auth_provider.dart';
+import '../auth/user_role.dart';
 import 'session_detail_provider.dart';
 import '../payment/enrollment_controller.dart';
 
@@ -97,6 +99,8 @@ class SessionDetailScreen extends ConsumerWidget {
               enrollmentExpiresAt != null &&
               enrollmentExpiresAt.isAfter(DateTime.now());
           final isOwner = session['is_owner'] == true;
+          final isStudent = userRoleOf(ref.watch(currentUserProvider))
+              .isStudent;
 
           final status = session['status'] as String? ?? 'scheduled';
           final isCancelled = status == 'cancelled';
@@ -122,6 +126,7 @@ class SessionDetailScreen extends ConsumerWidget {
           final isFull = sisaKuota <= 0;
           final loading = ref.watch(enrollmentControllerProvider);
           final canEnroll =
+              isStudent &&
               !isOwner &&
               !isCancelled &&
               !hasStarted &&
@@ -135,6 +140,9 @@ class SessionDetailScreen extends ConsumerWidget {
           final Color enrollColor;
           if (isOwner) {
             enrollLabel = 'SESI ANDA';
+            enrollColor = AppColors.background;
+          } else if (!isStudent) {
+            enrollLabel = 'KHUSUS SISWA';
             enrollColor = AppColors.background;
           } else if (isCancelled) {
             enrollLabel = 'SESI DIBATALKAN';
@@ -351,6 +359,38 @@ class SessionDetailScreen extends ConsumerWidget {
                           ),
                         ],
                       ),
+                      if (isOwner) ...[
+                        const SizedBox(height: 16),
+                        NeoBox(
+                          color: AppColors.secondary,
+                          shadowOffset: 4,
+                          onTap: () => context.push('/peserta/$sessionId'),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.groups_outlined),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text('PESERTA', style: AppText.labelLg),
+                                    Text(
+                                      '$terisi dari $quota kursi terisi',
+                                      style: AppText.bodySm,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Text(
+                                'LIHAT PESERTA →',
+                                style: AppText.labelMd.copyWith(
+                                  color: AppColors.primary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),

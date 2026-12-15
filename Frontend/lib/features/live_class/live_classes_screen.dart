@@ -12,6 +12,7 @@ import '../../core/widgets/desktop_layout.dart';
 import '../../core/widgets/responsive_content.dart';
 import '../../core/widgets/user_avatar.dart';
 import '../auth/auth_provider.dart';
+import '../auth/user_role.dart';
 import '../sessions/sessions_provider.dart';
 
 /// Tab Kelas Live: menampilkan sesi yang sedang berada di jendela live
@@ -49,7 +50,7 @@ class _LiveClassesScreenState extends ConsumerState<LiveClassesScreen> {
     final scheduleAsync = ref.watch(mySchedulesProvider);
     final profile = ref.watch(profileProvider).value;
     final user = ref.watch(currentUserProvider);
-    final isTutor = profile?['is_tutor'] == true;
+    final isTutor = userRoleOf(profile).isTutor;
     final isDesktop = MediaQuery.sizeOf(context).width >= 700;
 
     return Scaffold(
@@ -177,11 +178,7 @@ class _LiveClassesScreenState extends ConsumerState<LiveClassesScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            DesktopPageHeader(
-              title: 'KELAS LIVE',
-              user: user,
-              isTutor: isTutor,
-            ),
+            DesktopPageHeader(title: 'KELAS LIVE', user: user),
             const SizedBox(height: 24),
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,

@@ -2817,6 +2817,7 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
     final state = _stateFor(participant.id);
     final isSelf = participant.id == _localUid;
     final isTutor = participant.id == _tutor?.id;
+    final canOpenProfile = _isTutor && !isSelf && !isTutor;
     final handRaised = _raisedHands.value.contains(participant.id);
 
     return Padding(
@@ -2838,11 +2839,31 @@ class _LiveClassScreenState extends ConsumerState<LiveClassScreen> {
                 Row(
                   children: [
                     Flexible(
-                      child: Text(
-                        isSelf ? 'Kamu' : participant.name,
-                        style: AppText.bodyMd,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                      child: GestureDetector(
+                        onTap: canOpenProfile
+                            ? () => context.push('/siswa/${participant.id}')
+                            : null,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Flexible(
+                              child: Text(
+                                isSelf ? 'Kamu' : participant.name,
+                                style: AppText.bodyMd.copyWith(
+                                  decoration: canOpenProfile
+                                      ? TextDecoration.underline
+                                      : null,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            if (canOpenProfile) ...[
+                              const SizedBox(width: 2),
+                              const Icon(Icons.chevron_right, size: 16),
+                            ],
+                          ],
+                        ),
                       ),
                     ),
                     if (isTutor) ...[

@@ -15,6 +15,7 @@ import '../../core/widgets/user_avatar.dart';
 import 'data/session_repository.dart';
 import 'sessions_provider.dart';
 import '../auth/auth_provider.dart';
+import '../auth/user_role.dart';
 
 class MySessionsScreen extends ConsumerStatefulWidget {
   const MySessionsScreen({super.key});
@@ -50,7 +51,9 @@ class _MySessionsScreenState extends ConsumerState<MySessionsScreen> {
   Widget build(BuildContext context) {
     final scheduleAsync = ref.watch(mySchedulesProvider);
     final profile = ref.watch(profileProvider).value;
-    final isTutor = profile?['is_tutor'] == true;
+    final isTutor = userRoleOf(profile).isTutor;
+    final tutorStatus = tutorStatusOf(profile);
+    final canCreateSession = isTutor && tutorStatus == 'approved';
     final user = ref.watch(currentUserProvider);
     final isDesktop = MediaQuery.sizeOf(context).width >= 700;
 
@@ -67,7 +70,7 @@ class _MySessionsScreenState extends ConsumerState<MySessionsScreen> {
               ),
               centerTitle: true,
             ),
-      floatingActionButton: !isDesktop && isTutor
+      floatingActionButton: !isDesktop && canCreateSession
           ? NeoBox(
               color: AppColors.primary,
               shadowOffset: 4,
@@ -136,6 +139,8 @@ class _MySessionsScreenState extends ConsumerState<MySessionsScreen> {
                 data: data,
                 now: now,
                 isTutor: isTutor,
+                canCreateSession: canCreateSession,
+                tutorStatus: tutorStatus,
                 user: user,
               );
             }
@@ -146,6 +151,11 @@ class _MySessionsScreenState extends ConsumerState<MySessionsScreen> {
 
             return Column(
               children: [
+                if (isTutor && tutorStatus != 'approved')
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                    child: _TutorStatusNotice(status: tutorStatus),
+                  ),
                 Padding(
                   padding: const EdgeInsets.all(16),
                   child: Row(
@@ -292,6 +302,8 @@ class _MySessionsScreenState extends ConsumerState<MySessionsScreen> {
     required ScheduleData data,
     required DateTime now,
     required bool isTutor,
+    required bool canCreateSession,
+    required String? tutorStatus,
     required Map<String, dynamic>? user,
   }) {
     final contentWidth = appContentWidth(context);
@@ -320,8 +332,7 @@ class _MySessionsScreenState extends ConsumerState<MySessionsScreen> {
             DesktopPageHeader(
               title: isTutor ? 'AGENDA MENGAJAR' : 'JADWAL SAYA',
               user: user,
-              isTutor: isTutor,
-              action: isTutor
+              action: canCreateSession
                   ? NeoBox(
                       color: AppColors.primary,
                       shadowOffset: 4,
@@ -346,6 +357,10 @@ class _MySessionsScreenState extends ConsumerState<MySessionsScreen> {
                   : null,
             ),
             const SizedBox(height: 24),
+            if (isTutor && tutorStatus != 'approved') ...[
+              _TutorStatusNotice(status: tutorStatus),
+              const SizedBox(height: 24),
+            ],
             DesktopSegmentedControl(
               labels: const ['AKAN DATANG', 'SELESAI'],
               selectedIndex: _selectedTab,
@@ -467,6 +482,56 @@ class _MySessionsScreenState extends ConsumerState<MySessionsScreen> {
         );
       }
     }
+  }
+}
+
+class _TutorStatusNotice extends StatelessWidget {
+  final String? status;
+
+  const _TutorStatusNotice({required this.status});
+
+  @override
+  Widget build(BuildContext context) {
+    final rejected = status == 'rejected';
+
+    return NeoBox(
+      color: rejected ? AppColors.alert : AppColors.secondary,
+      shadowOffset: 4,
+      child: Row(
+        children: [
+          Icon(
+            rejected
+                ? Icons.report_gmailerrorred_outlined
+                : Icons.hourglass_top,
+            color: rejected ? AppColors.white : AppColors.black,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              rejected
+                  ? 'Pengajuan tutor ditolak. Perbaiki profil dan ajukan ulang.'
+                  : 'Akun tutor menunggu verifikasi admin. '
+                        'Kamu belum bisa membuat sesi.',
+              style: AppText.bodySm.copyWith(
+                color: rejected ? AppColors.white : AppColors.black,
+              ),
+            ),
+          ),
+          if (rejected)
+            GestureDetector(
+              onTap: () => context.push('/akun/edit'),
+              behavior: HitTestBehavior.opaque,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+                child: Text(
+                  'PERBAIKI →',
+                  style: AppText.labelSm.copyWith(color: AppColors.white),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
   }
 }
 
@@ -858,6 +923,18 @@ class _DesktopSessionCard extends StatelessWidget {
 
     final actions = <Widget>[];
 
+    if (isTutor) {
+      actions.add(
+        _DesktopCardButton(
+          label: 'LIHAT PESERTA',
+          color: AppColors.secondary,
+          foreground: AppColors.black,
+          icon: Icons.groups_outlined,
+          onTap: () => context.push('/peserta/$sessionId'),
+        ),
+      );
+    }
+
     if (isPendingActive) {
       actions.add(
         _DesktopCardButton(
@@ -1018,6 +1095,18 @@ class _DesktopSessionCard extends StatelessWidget {
                   style: AppText.labelMd,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
+                ),
+                const Spacer(),
+                GestureDetector(
+                  onTap: () => context.push('/peserta/$sessionId'),
+                  behavior: HitTestBehavior.opaque,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Text(
+                      'LIHAT PESERTA →',
+                      style: AppText.labelMd.copyWith(color: AppColors.primary),
+                    ),
+                  ),
                 ),
               ],
             )

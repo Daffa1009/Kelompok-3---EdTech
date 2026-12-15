@@ -35,15 +35,39 @@ class AuthNotifier extends Notifier<AsyncValue<Map<String, dynamic>?>> {
     await _restoreSession();
   }
 
-  Future<void> signUp({
+  Future<void> signUpStudent({
     required String email,
     required String password,
     required String fullName,
   }) async {
     final user = await ref
         .read(authRepositoryProvider)
-        .register(name: fullName, email: email, password: password);
+        .registerStudent(name: fullName, email: email, password: password);
     state = AsyncData(user);
+  }
+
+  /// Daftarkan tutor baru. Akun berstatus pending, jadi token tidak disimpan
+  /// dan state login tidak berubah.
+  Future<Map<String, dynamic>> signUpTutor({
+    required String email,
+    required String password,
+    required String fullName,
+    required String institution,
+    required String education,
+    required String bio,
+    required List<String> expertiseSubjects,
+  }) {
+    return ref
+        .read(authRepositoryProvider)
+        .registerTutor(
+          name: fullName,
+          email: email,
+          password: password,
+          institution: institution,
+          education: education,
+          bio: bio,
+          expertiseSubjects: expertiseSubjects,
+        );
   }
 
   Future<void> signIn({required String email, required String password}) async {
@@ -58,8 +82,10 @@ class AuthNotifier extends Notifier<AsyncValue<Map<String, dynamic>?>> {
     state = const AsyncData(null);
   }
 
-  Future<void> updateTutor(bool value) async {
-    await updateProfile(isTutor: value);
+  /// Ajukan ulang verifikasi tutor yang ditolak.
+  Future<void> resubmitTutor() async {
+    final user = await ref.read(authRepositoryProvider).resubmitTutor();
+    state = AsyncData(user);
   }
 
   /// Simpan perubahan profil dan sinkronkan state supaya seluruh layar
@@ -67,7 +93,6 @@ class AuthNotifier extends Notifier<AsyncValue<Map<String, dynamic>?>> {
   Future<void> updateProfile({
     String? name,
     String? bio,
-    bool? isTutor,
     String? institution,
     String? education,
     String? gradeLevel,
@@ -80,7 +105,6 @@ class AuthNotifier extends Notifier<AsyncValue<Map<String, dynamic>?>> {
         .updateProfile(
           name: name,
           bio: bio,
-          isTutor: isTutor,
           institution: institution,
           education: education,
           gradeLevel: gradeLevel,

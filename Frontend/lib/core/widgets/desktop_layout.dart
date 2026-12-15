@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 
 import '../theme/app_colors.dart';
 import '../theme/app_text_styles.dart';
+import '../../features/auth/user_role.dart';
 import 'user_avatar.dart';
 
 /// Header halaman desktop: judul rata kiri, aksi opsional, dan chip akun.
@@ -10,14 +11,12 @@ class DesktopPageHeader extends StatelessWidget {
   final String title;
   final Widget? action;
   final Map<String, dynamic>? user;
-  final bool isTutor;
 
   const DesktopPageHeader({
     super.key,
     required this.title,
     this.action,
     required this.user,
-    required this.isTutor,
   });
 
   @override
@@ -34,7 +33,7 @@ class DesktopPageHeader extends StatelessWidget {
         ),
         if (action != null) ...[const SizedBox(width: 16), action!],
         const SizedBox(width: 16),
-        _DesktopAccountChip(user: user, isTutor: isTutor),
+        _DesktopAccountChip(user: user),
       ],
     );
   }
@@ -42,14 +41,14 @@ class DesktopPageHeader extends StatelessWidget {
 
 class _DesktopAccountChip extends StatelessWidget {
   final Map<String, dynamic>? user;
-  final bool isTutor;
 
-  const _DesktopAccountChip({required this.user, required this.isTutor});
+  const _DesktopAccountChip({required this.user});
 
   @override
   Widget build(BuildContext context) {
     final name = user?['name']?.toString() ?? 'Akun';
     final avatarUrl = user?['avatar_url']?.toString();
+    final role = userRoleOf(user);
 
     return GestureDetector(
       onTap: () => context.go('/akun'),
@@ -81,14 +80,18 @@ class _DesktopAccountChip extends StatelessWidget {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
               decoration: BoxDecoration(
-                color: isTutor ? AppColors.primary : AppColors.secondary,
+                color: role.isTutor
+                    ? AppColors.primary
+                    : role.isAdmin
+                    ? AppColors.alert
+                    : AppColors.secondary,
                 border: Border.all(color: AppColors.black, width: 2),
                 borderRadius: BorderRadius.circular(2),
               ),
               child: Text(
-                isTutor ? 'TUTOR' : 'SISWA',
+                role.label,
                 style: AppText.labelSm.copyWith(
-                  color: isTutor ? AppColors.white : AppColors.black,
+                  color: role.isStudent ? AppColors.black : AppColors.white,
                 ),
               ),
             ),

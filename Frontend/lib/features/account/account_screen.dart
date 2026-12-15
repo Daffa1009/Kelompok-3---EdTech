@@ -13,6 +13,7 @@ import '../../core/widgets/responsive_content.dart';
 import '../../core/widgets/user_avatar.dart';
 import '../auth/auth_error_mapper.dart';
 import '../auth/auth_provider.dart';
+import '../auth/user_role.dart';
 import '../reviews/rating_dialog.dart';
 import 'account_providers.dart';
 import 'activity_tiles.dart';
@@ -90,40 +91,31 @@ class _AccountContent extends ConsumerStatefulWidget {
 
 class _AccountContentState extends ConsumerState<_AccountContent> {
   final ImagePicker _picker = ImagePicker();
-  late bool _isTutor;
-  bool _toggling = false;
   bool _avatarBusy = false;
+  bool _resubmitting = false;
 
   bool get _isMobile =>
       !kIsWeb &&
       (defaultTargetPlatform == TargetPlatform.android ||
           defaultTargetPlatform == TargetPlatform.iOS);
 
-  @override
-  void initState() {
-    super.initState();
-    _isTutor = widget.profile['is_tutor'] as bool? ?? false;
-  }
+  UserRole get _role => userRoleOf(widget.profile);
 
-  Future<void> _toggleTutor() async {
-    setState(() => _toggling = true);
+  Future<void> _resubmit() async {
+    if (_resubmitting) return;
+
+    setState(() => _resubmitting = true);
     try {
-      final newVal = !_isTutor;
-      await ref.read(authStateProvider.notifier).updateTutor(newVal);
-      setState(() => _isTutor = newVal);
+      await ref.read(authStateProvider.notifier).resubmitTutor();
+      if (mounted) {
+        _showSnack('Pengajuan verifikasi dikirim ulang.');
+      }
     } on ApiException catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(e.message)));
-      }
+      if (mounted) _showSnack(e.message);
     } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Gagal mengubah mode tutor.')),
-        );
-      }
+      if (mounted) _showSnack('Gagal mengirim ulang pengajuan.');
     } finally {
-      if (mounted) setState(() => _toggling = false);
+      if (mounted) setState(() => _resubmitting = false);
     }
   }
 
@@ -372,49 +364,52 @@ class _AccountContentState extends ConsumerState<_AccountContent> {
                   const SizedBox(height: 4),
                   Text(email, style: AppText.bodyMd),
                   const SizedBox(height: 8),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: _isTutor ? AppColors.primary : AppColors.secondary,
-                      border: Border.all(color: AppColors.black, width: 2),
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                    child: Text(
-                      _isTutor ? 'TUTOR' : 'SISWA',
-                      style: AppText.labelMd.copyWith(color: AppColors.black),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  NeoBox(
-                    color: AppColors.secondary,
-                    shadowOffset: 4,
-                    onTap: _toggling ? null : _toggleTutor,
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        const Icon(Icons.sync_alt, color: AppColors.black),
-                        const SizedBox(width: 8),
-                        Flexible(
-                          child: Text(
-                            _toggling
-                                ? 'Mengubah...'
-                                : _isTutor
-                                ? 'GANTI KE MODE SISWA'
-                                : 'GANTI KE MODE TUTOR',
-                            style: AppText.labelLg,
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: _role.isTutor
+                              ? AppColors.primary
+                              : AppColors.secondary,
+                          border: Border.all(color: AppColors.black, width: 2),
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                        child: Text(
+                          _role.label,
+                          style: AppText.labelMd.copyWith(
+                            color: _role.isTutor
+                                ? AppColors.white
+                                : AppColors.black,
                           ),
                         ),
+                      ),
+                      if (_role.isTutor) ...[
+                        const SizedBox(width: 8),
+                        _TutorVerificationChip(
+                          status: tutorStatusOf(widget.profile),
+                        ),
                       ],
-                    ),
+                    ],
                   ),
-                  const SizedBox(height: 8),
+                  if (_role.isTutor) ...[
+                    const SizedBox(height: 16),
+                    _TutorVerificationBanner(
+                      status: tutorStatusOf(widget.profile),
+                      reason: widget.profile['rejection_reason'] as String?,
+                      resubmitting: _resubmitting,
+                      onResubmit: _resubmit,
+                    ),
+                  ],
+                  const SizedBox(height: 16),
                   NeoBox(
                     color: AppColors.white,
                     shadowOffset: 4,
-                    onTap: _toggling ? null : () => context.push('/akun/edit'),
+                    onTap: () => context.push('/akun/edit'),
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
@@ -428,9 +423,9 @@ class _AccountContentState extends ConsumerState<_AccountContent> {
               ),
             ),
             const SizedBox(height: 16),
-            _AccountStats(isTutor: _isTutor),
+            _AccountStats(isTutor: _role.isTutor),
             const SizedBox(height: 24),
-            _AccountActivity(isTutor: _isTutor),
+            _AccountActivity(isTutor: _role.isTutor),
             const SizedBox(height: 32),
             NeoBox(
               color: AppColors.white,
@@ -450,6 +445,135 @@ class _AccountContentState extends ConsumerState<_AccountContent> {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _TutorVerificationChip extends StatelessWidget {
+  final String? status;
+
+  const _TutorVerificationChip({required this.status});
+
+  @override
+  Widget build(BuildContext context) {
+    final (Color color, String label) = switch (status) {
+      'approved' => (AppColors.success, 'TERVERIFIKASI'),
+      'rejected' => (AppColors.alert, 'DITOLAK'),
+      _ => (AppColors.secondary, 'MENUNGGU VERIFIKASI'),
+    };
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: color,
+        border: Border.all(color: AppColors.black, width: 2),
+        borderRadius: BorderRadius.circular(2),
+      ),
+      child: Text(label, style: AppText.labelSm),
+    );
+  }
+}
+
+class _TutorVerificationBanner extends StatelessWidget {
+  final String? status;
+  final String? reason;
+  final bool resubmitting;
+  final VoidCallback onResubmit;
+
+  const _TutorVerificationBanner({
+    required this.status,
+    required this.reason,
+    required this.resubmitting,
+    required this.onResubmit,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (status == 'approved') {
+      return NeoBox(
+        color: AppColors.success,
+        shadowOffset: 4,
+        child: Row(
+          children: [
+            const Icon(Icons.verified_outlined),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Akun tutormu sudah terverifikasi. Kamu bisa membuat sesi.',
+                style: AppText.bodySm,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (status == 'rejected') {
+      return NeoBox(
+        color: AppColors.alert,
+        shadowOffset: 4,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                const Icon(
+                  Icons.report_gmailerrorred_outlined,
+                  color: AppColors.white,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Pengajuan tutor ditolak',
+                    style: AppText.labelLg.copyWith(color: AppColors.white),
+                  ),
+                ),
+              ],
+            ),
+            if (reason != null && reason!.trim().isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(
+                reason!,
+                style: AppText.bodySm.copyWith(color: AppColors.white),
+              ),
+            ],
+            const SizedBox(height: 12),
+            NeoBox(
+              color: AppColors.secondary,
+              shadowOffset: 3,
+              onTap: resubmitting ? null : onResubmit,
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              child: Center(
+                child: Text(
+                  resubmitting
+                      ? 'MENGIRIM...'
+                      : 'PERBAIKI PROFIL LALU AJUKAN ULANG',
+                  style: AppText.labelSm,
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return NeoBox(
+      color: AppColors.secondary,
+      shadowOffset: 4,
+      child: Row(
+        children: [
+          const Icon(Icons.hourglass_top_outlined),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'Akun tutor sedang menunggu verifikasi admin. '
+              'Kamu belum bisa membuat sesi.',
+              style: AppText.bodySm,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -640,7 +764,7 @@ class _TutorActivity extends StatelessWidget {
               ? null
               : () => context.push(
                   '/akun/aktivitas',
-                  extra: {'mode': 'tutor', 'kind': 'sessions'},
+                  extra: {'kind': 'sessions'},
                 ),
         ),
         const SizedBox(height: 8),
@@ -658,10 +782,8 @@ class _TutorActivity extends StatelessWidget {
           title: 'ULASAN SISWA',
           onSeeAll: reviews.isEmpty
               ? null
-              : () => context.push(
-                  '/akun/aktivitas',
-                  extra: {'mode': 'tutor', 'kind': 'reviews'},
-                ),
+              : () =>
+                    context.push('/akun/aktivitas', extra: {'kind': 'reviews'}),
         ),
         const SizedBox(height: 8),
         if (reviews.isEmpty)
@@ -696,7 +818,7 @@ class _StudentActivity extends ConsumerWidget {
               ? null
               : () => context.push(
                   '/akun/aktivitas',
-                  extra: {'mode': 'student', 'kind': 'sessions'},
+                  extra: {'kind': 'sessions'},
                 ),
         ),
         const SizedBox(height: 8),

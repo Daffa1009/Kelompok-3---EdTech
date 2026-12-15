@@ -29,16 +29,43 @@ class AuthRepository {
     code: 'invalid_response',
   );
 
-  Future<Map<String, dynamic>> register({
+  Future<Map<String, dynamic>> registerStudent({
     required String name,
     required String email,
     required String password,
   }) async {
     final data = await _client.post(
-      '/auth/register',
+      '/auth/register/student',
       data: {'name': name, 'email': email, 'password': password},
     );
     return _persistAuthPayload(data);
+  }
+
+  /// Tutor baru selalu berstatus pending. Token dari respons sengaja tidak
+  /// disimpan supaya pengguna kembali ke layar masuk setelah mendaftar dan
+  /// baru bisa memakai akun setelah admin menyetujui.
+  Future<Map<String, dynamic>> registerTutor({
+    required String name,
+    required String email,
+    required String password,
+    required String institution,
+    required String education,
+    required String bio,
+    required List<String> expertiseSubjects,
+  }) async {
+    final data = await _client.post(
+      '/auth/register/tutor',
+      data: {
+        'name': name,
+        'email': email,
+        'password': password,
+        'institution': institution,
+        'education': education,
+        'bio': bio,
+        'expertise_subjects': expertiseSubjects,
+      },
+    );
+    return _userFrom(data);
   }
 
   Future<Map<String, dynamic>> login({
@@ -88,7 +115,6 @@ class AuthRepository {
   Future<Map<String, dynamic>> updateProfile({
     String? name,
     String? bio,
-    bool? isTutor,
     String? institution,
     String? education,
     String? gradeLevel,
@@ -99,7 +125,6 @@ class AuthRepository {
     final payload = <String, dynamic>{
       'name': ?name,
       'bio': ?bio,
-      'is_tutor': ?isTutor,
       'institution': ?institution,
       'education': ?education,
       'grade_level': ?gradeLevel,
@@ -112,6 +137,12 @@ class AuthRepository {
     }
 
     final data = await _client.patch('/me', data: payload);
+    return _userFrom(data);
+  }
+
+  /// Ajukan ulang verifikasi untuk tutor yang ditolak.
+  Future<Map<String, dynamic>> resubmitTutor() async {
+    final data = await _client.post('/me/resubmit');
     return _userFrom(data);
   }
 

@@ -29,15 +29,10 @@ class AccountRepository {
     throw _invalidResponse;
   }
 
-  /// `GET /me/activity?mode=&page=` — envelope `{data, meta}`.
-  Future<Map<String, dynamic>> activity({
-    required String mode,
-    int page = 1,
-  }) async {
-    final data = await _client.get(
-      '/me/activity',
-      query: {'mode': mode, 'page': page},
-    );
+  /// `GET /me/activity?page=` — envelope `{data, meta}`. Mode mengikuti role
+  /// akun di server.
+  Future<Map<String, dynamic>> activity({int page = 1}) async {
+    final data = await _client.get('/me/activity', query: {'page': page});
 
     if (data is Map) {
       return Map<String, dynamic>.from(data);
@@ -76,16 +71,18 @@ class AccountActivityData {
   bool get isTutor => mode == 'tutor';
 
   factory AccountActivityData.fromResponse(
-    Map<String, dynamic> response,
-    String mode,
-  ) {
+    Map<String, dynamic> response, [
+    String? mode,
+  ]) {
     final data = response['data'];
     final meta = _map(response['meta']);
+    final resolvedMode =
+        mode ?? (meta['mode'] == 'tutor' ? 'tutor' : 'student');
 
-    if (mode == 'tutor') {
+    if (resolvedMode == 'tutor') {
       final body = _map(data);
       return AccountActivityData(
-        mode: mode,
+        mode: resolvedMode,
         sessions: _list(body['sessions']),
         reviews: _list(body['reviews']),
         sessionsTotal: _int(meta['sessions_total']),
@@ -99,7 +96,7 @@ class AccountActivityData {
     }
 
     return AccountActivityData(
-      mode: mode,
+      mode: resolvedMode,
       sessions: _list(data),
       reviews: const [],
       sessionsTotal: _int(meta['total']),

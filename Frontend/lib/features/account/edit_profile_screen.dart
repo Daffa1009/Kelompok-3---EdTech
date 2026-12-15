@@ -8,6 +8,7 @@ import '../../core/theme/neo_box.dart';
 import '../../core/widgets/responsive_content.dart';
 import '../auth/auth_error_mapper.dart';
 import '../auth/auth_provider.dart';
+import '../auth/user_role.dart';
 import 'account_providers.dart';
 import 'data/subjects_repository.dart';
 
@@ -27,7 +28,9 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
   final Set<String> _expertise = {};
   final Set<String> _interest = {};
   String? _gradeLevel;
-  bool _isTutor = false;
+  late UserRole _role;
+  String? _tutorStatus;
+  String? _rejectionReason;
   bool _saving = false;
   String? _nameError;
   String? _bioError;
@@ -50,7 +53,9 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
     _education.text = profile['education'] as String? ?? '';
     _bio.text = profile['bio'] as String? ?? '';
     _gradeLevel = profile['grade_level'] as String?;
-    _isTutor = profile['is_tutor'] == true;
+    _role = userRoleOf(profile);
+    _tutorStatus = tutorStatusOf(profile);
+    _rejectionReason = profile['rejection_reason'] as String?;
 
     _expertise.addAll(_stringList(profile['expertise_subjects']));
     _interest.addAll(_stringList(profile['interest_subjects']));
@@ -79,9 +84,10 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
     setState(() => selection.add(subject));
   }
 
-  Future<void> _save() async {
+  Future<void> _save({bool resubmit = false}) async {
     if (_saving) return;
 
+    final isTutor = _role.isTutor;
     final name = _name.text.trim();
     final bio = _bio.text.trim();
     final institution = _institution.text.trim();
@@ -98,6 +104,10 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
 
     if (bio.length > 300) {
       bioError = 'Bio maksimal 300 karakter.';
+    }
+
+    if (isTutor && resubmit && (bio.isEmpty || bio.length < 20)) {
+      bioError = 'Bio minimal 20 karakter untuk pengajuan verifikasi.';
     }
 
     if (nameError != null || bioError != null) {
@@ -121,12 +131,16 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
             name: name,
             bio: bio,
             institution: institution,
-            education: _isTutor ? education : null,
-            gradeLevel: _isTutor ? null : _gradeLevel,
-            clearGradeLevel: !_isTutor && _gradeLevel == null,
-            expertiseSubjects: _isTutor ? _expertise.toList() : null,
-            interestSubjects: _isTutor ? null : _interest.toList(),
+            education: isTutor ? education : null,
+            gradeLevel: isTutor ? null : _gradeLevel,
+            clearGradeLevel: !isTutor && _gradeLevel == null,
+            expertiseSubjects: isTutor ? _expertise.toList() : null,
+            interestSubjects: isTutor ? null : _interest.toList(),
           );
+
+      if (resubmit) {
+        await ref.read(authStateProvider.notifier).resubmitTutor();
+      }
 
       ref.invalidate(accountStatsProvider);
       ref.invalidate(accountActivityProvider);
@@ -135,7 +149,13 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
         ScaffoldMessenger.of(context)
           ..hideCurrentSnackBar()
           ..showSnackBar(
-            const SnackBar(content: Text('Profil berhasil diperbarui.')),
+            SnackBar(
+              content: Text(
+                resubmit
+                    ? 'Profil diperbarui dan pengajuan verifikasi dikirim ulang.'
+                    : 'Profil berhasil diperbarui.',
+              ),
+            ),
           );
         Navigator.of(context).pop();
       }
@@ -227,7 +247,25 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
                   ),
                 ),
                 const SizedBox(height: 16),
-                if (_isTutor)
+                if (!_role.isTutor)
+                  NeoBox(
+                    color: AppColors.secondary,
+                    shadowOffset: 4,
+                    child: Row(
+                      children: [
+                        const Icon(Icons.visibility_outlined),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Profilmu terlihat oleh tutor sesi yang kamu ikuti.',
+                            style: AppText.bodySm,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                if (!_role.isTutor) const SizedBox(height: 16),
+                if (_role.isTutor)
                   NeoBox(
                     shadowOffset: 4,
                     child: Column(
@@ -239,9 +277,32 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          'Bagian ini tampil karena Mode Tutor sedang aktif.',
+                          _tutorStatus == 'rejected'
+                              ? 'Perbarui data di bawah, lalu ajukan ulang verifikasi.'
+                              : 'Data ini tampil di profil publik dan kartu sesi.',
                           style: AppText.bodySm,
                         ),
+                        if (_tutorStatus == 'rejected') ...[
+                          const SizedBox(height: 12),
+                          Container(
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: AppColors.alert,
+                              border: Border.all(
+                                color: AppColors.black,
+                                width: 2,
+                              ),
+                            ),
+                            child: Text(
+                              _rejectionReason?.trim().isNotEmpty == true
+                                  ? 'Alasan penolakan: $_rejectionReason'
+                                  : 'Pengajuan sebelumnya ditolak admin.',
+                              style: AppText.bodySm.copyWith(
+                                color: AppColors.white,
+                              ),
+                            ),
+                          ),
+                        ],
                         const SizedBox(height: 16),
                         _ProfileField(
                           label: 'GELAR / STATUS PENDIDIKAN',
@@ -279,7 +340,7 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          'Bagian ini tampil karena Mode Siswa sedang aktif.',
+                          'Lengkapi jenjang dan minat belajarmu.',
                           style: AppText.bodySm,
                         ),
                         const SizedBox(height: 16),
@@ -345,6 +406,21 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
                           ),
                   ),
                 ),
+                if (_role.isTutor && _tutorStatus == 'rejected') ...[
+                  const SizedBox(height: 12),
+                  NeoBox(
+                    color: AppColors.secondary,
+                    shadowOffset: 4,
+                    onTap: _saving ? null : () => _save(resubmit: true),
+                    child: Center(
+                      child: Text(
+                        'SIMPAN & AJUKAN ULANG VERIFIKASI',
+                        style: AppText.labelLg,
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  ),
+                ],
               ],
             ),
           ),

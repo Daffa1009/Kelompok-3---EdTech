@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../auth/auth_provider.dart';
+import '../auth/user_role.dart';
 import '../payment/data/enrollment_repository.dart';
 import 'data/session_repository.dart';
 
@@ -61,7 +62,7 @@ final mySchedulesProvider = FutureProvider.autoDispose<ScheduleData>((
   }
 
   final profile = ref.watch(profileProvider).value;
-  final isTutor = profile?['is_tutor'] == true;
+  final isTutor = userRoleOf(profile).isTutor;
 
   final sessionRepository = ref.watch(sessionRepositoryProvider);
   final enrollmentRepository = ref.watch(enrollmentRepositoryProvider);

@@ -6,6 +6,8 @@ import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text_styles.dart';
 import '../../core/theme/neo_box.dart';
 import '../../core/widgets/responsive_content.dart';
+import '../auth/auth_provider.dart';
+import '../auth/user_role.dart';
 import '../reviews/rating_dialog.dart';
 import 'account_providers.dart';
 import 'activity_tiles.dart';
@@ -15,14 +17,9 @@ enum AccountActivityKind { sessions, reviews }
 
 /// Daftar lengkap aktivitas (paginasi "muat lebih banyak").
 class AccountActivityScreen extends ConsumerStatefulWidget {
-  final String mode;
   final AccountActivityKind kind;
 
-  const AccountActivityScreen({
-    super.key,
-    required this.mode,
-    required this.kind,
-  });
+  const AccountActivityScreen({super.key, required this.kind});
 
   @override
   ConsumerState<AccountActivityScreen> createState() =>
@@ -37,7 +34,9 @@ class _AccountActivityScreenState extends ConsumerState<AccountActivityScreen> {
   bool _loadedOnce = false;
   Object? _error;
 
-  bool get _isTutor => widget.mode == 'tutor';
+  bool get _isTutor => userRoleOf(ref.read(profileProvider).value).isTutor;
+
+  String get _mode => _isTutor ? 'tutor' : 'student';
 
   int get _lastPage => _isTutor && widget.kind == AccountActivityKind.reviews
       ? _reviewsLastPage
@@ -64,8 +63,8 @@ class _AccountActivityScreenState extends ConsumerState<AccountActivityScreen> {
       final nextPage = _page + 1;
       final response = await ref
           .read(accountRepositoryProvider)
-          .activity(mode: widget.mode, page: nextPage);
-      final data = AccountActivityData.fromResponse(response, widget.mode);
+          .activity(page: nextPage);
+      final data = AccountActivityData.fromResponse(response, _mode);
 
       final newItems = widget.kind == AccountActivityKind.reviews
           ? data.reviews
