@@ -17,7 +17,7 @@ class ClassSessionTest extends TestCase
      */
     private function tutor(array $attributes = []): User
     {
-        return User::factory()->create(array_merge(['is_tutor' => true], $attributes));
+        return User::factory()->tutor()->create($attributes);
     }
 
     /**
@@ -38,12 +38,12 @@ class ClassSessionTest extends TestCase
 
     public function test_non_tutor_tidak_boleh_membuat_sesi(): void
     {
-        $student = User::factory()->create(['is_tutor' => false]);
+        $student = User::factory()->student()->create();
 
         $this->actingAs($student, 'sanctum')
             ->postJson('/api/class-sessions', $this->payload())
             ->assertForbidden()
-            ->assertJsonPath('code', 'forbidden');
+            ->assertJsonPath('code', 'tutor_not_verified');
     }
 
     public function test_tutor_membuat_sesi_dengan_status_scheduled(): void
@@ -186,7 +186,7 @@ class ClassSessionTest extends TestCase
 
     public function test_non_tutor_tidak_boleh_melihat_daftar_sesi_tutor(): void
     {
-        $student = User::factory()->create(['is_tutor' => false]);
+        $student = User::factory()->student()->create();
 
         $this->actingAs($student, 'sanctum')
             ->getJson('/api/me/class-sessions')

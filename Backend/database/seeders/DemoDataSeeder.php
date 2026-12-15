@@ -81,7 +81,9 @@ class DemoDataSeeder extends Seeder
                 [
                     'name' => $data['name'],
                     'password' => 'rahasia123',
-                    'is_tutor' => true,
+                    'role' => User::ROLE_TUTOR,
+                    'tutor_status' => User::TUTOR_APPROVED,
+                    'verified_at' => now(),
                     'bio' => $data['bio'],
                     'institution' => $data['institution'],
                     'education' => $data['education'],
@@ -109,7 +111,7 @@ class DemoDataSeeder extends Seeder
             [
                 'name' => 'Salsabila Rahma',
                 'password' => 'rahasia123',
-                'is_tutor' => false,
+                'role' => User::ROLE_STUDENT,
                 'bio' => 'Siswa kelas 12 yang sedang mempersiapkan UTBK.',
                 'institution' => 'SMAN 1 Jakarta',
                 'grade_level' => 'Kelas 12',

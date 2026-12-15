@@ -39,8 +39,6 @@ class UpdateProfileRequest extends FormRequest
                 'string',
                 Rule::in(['smp', 'sma', 'gap_year', 'mahasiswa']),
             ],
-            'is_tutor' => ['sometimes', 'boolean'],
-
             'expertise_subjects' => ['sometimes', 'array', 'max:5'],
             'expertise_subjects.*' => [
                 'string',
@@ -75,7 +73,6 @@ class UpdateProfileRequest extends FormRequest
             'education.max' => 'Pendidikan maksimal 100 karakter.',
             'grade_level.string' => 'Jenjang pendidikan tidak valid.',
             'grade_level.in' => 'Jenjang pendidikan harus salah satu dari smp, sma, gap_year, atau mahasiswa.',
-            'is_tutor.boolean' => 'Mode tutor tidak valid.',
             'expertise_subjects.array' => 'Mapel keahlian harus berupa daftar.',
             'expertise_subjects.max' => 'Mapel keahlian maksimal 5.',
             'expertise_subjects.*.string' => 'Mapel keahlian tidak valid.',

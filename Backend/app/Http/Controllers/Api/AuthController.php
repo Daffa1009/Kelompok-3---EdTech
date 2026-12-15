@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\LoginRequest;
 use App\Http\Requests\RegisterRequest;
+use App\Http\Requests\RegisterTutorRequest;
 use App\Http\Requests\UpdateProfileRequest;
 use App\Http\Resources\UserResource;
 use App\Models\User;
@@ -18,9 +19,83 @@ use Laravel\Sanctum\PersonalAccessToken;
 
 class AuthController extends Controller
 {
+    /**
+     * Alias lama untuk pendaftaran siswa agar klien lama tetap berjalan.
+     */
     public function register(RegisterRequest $request): JsonResponse
     {
-        $user = User::create($request->validated());
+        return $this->registerStudent($request);
+    }
+
+    public function registerStudent(RegisterRequest $request): JsonResponse
+    {
+        $user = User::create([
+            ...$request->validated(),
+            'role' => User::ROLE_STUDENT,
+            'tutor_status' => null,
+        ]);
+
+        return $this->authPayload($user);
+    }
+
+    public function registerTutor(RegisterTutorRequest $request): JsonResponse
+    {
+        $validated = $request->validated();
+        $subjects = $validated['expertise_subjects'];
+        unset($validated['expertise_subjects']);
+
+        $user = DB::transaction(function () use ($validated, $subjects): User {
+            $user = User::create([
+                ...$validated,
+                'role' => User::ROLE_TUTOR,
+                'tutor_status' => User::TUTOR_PENDING,
+                'verified_at' => null,
+                'verified_by' => null,
+            ]);
+
+            foreach ($subjects as $subject) {
+                $user->userSubjects()->create([
+                    'subject' => $subject,
+                    'kind' => 'expertise',
+                ]);
+            }
+
+            return $user;
+        });
+
+        return $this->authPayload($user);
+    }
+
+    public function resubmit(Request $request): JsonResponse
+    {
+        $user = $request->user();
+
+        if (! $user->isTutor()) {
+            throw ValidationException::withMessages([
+                'role' => 'Hanya tutor yang bisa mengajukan ulang verifikasi.',
+            ]);
+        }
+
+        if ($user->tutor_status !== User::TUTOR_REJECTED) {
+            throw ValidationException::withMessages([
+                'tutor_status' => 'Pengajuan ulang hanya tersedia untuk tutor yang ditolak.',
+            ]);
+        }
+
+        $user->update([
+            'tutor_status' => User::TUTOR_PENDING,
+            'rejection_reason' => null,
+            'verified_at' => null,
+            'verified_by' => null,
+        ]);
+
+        return response()->json([
+            'data' => (new UserResource($user->refresh()->load('userSubjects')))->resolve(),
+        ]);
+    }
+
+    private function authPayload(User $user): JsonResponse
+    {
         $token = $user->createToken('auth_token')->plainTextToken;
 
         return response()->json([

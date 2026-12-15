@@ -227,8 +227,8 @@ class AvatarTest extends TestCase
             'services.agora.app_certificate' => 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
         ]);
 
-        $tutor = User::factory()->create(['is_tutor' => true]);
-        $student = User::factory()->create(['is_tutor' => false]);
+        $tutor = User::factory()->tutor()->create();
+        $student = User::factory()->student()->create();
 
         $this->actingAs($tutor, 'sanctum')
             ->postJson('/api/me/avatar', [

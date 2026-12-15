@@ -19,8 +19,8 @@ class DemoActivitySeederTest extends TestCase
         $this->seed();
 
         $this->assertSame(7, User::count());
-        $this->assertSame(4, User::where('is_tutor', true)->count());
-        $this->assertSame(3, User::where('is_tutor', false)->count());
+        $this->assertSame(4, User::where('role', User::ROLE_TUTOR)->count());
+        $this->assertSame(3, User::where('role', User::ROLE_STUDENT)->count());
         $this->assertSame(15, ClassSession::count());
         $this->assertSame(25, Enrollment::count());
         $this->assertSame(19, Transaction::count());

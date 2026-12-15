@@ -14,7 +14,7 @@ class TutorReviewListTest extends TestCase
 
     private function tutor(): User
     {
-        return User::factory()->create(['is_tutor' => true]);
+        return User::factory()->tutor()->create();
     }
 
     public function test_ulasan_tutor_bisa_diakses_publik_dengan_paginasi(): void
@@ -83,7 +83,7 @@ class TutorReviewListTest extends TestCase
 
     public function test_ulasan_hanya_untuk_user_yang_benar_benar_tutor(): void
     {
-        $student = User::factory()->create(['is_tutor' => false]);
+        $student = User::factory()->student()->create();
 
         $this->getJson("/api/tutors/{$student->id}/reviews")
             ->assertNotFound()

@@ -29,7 +29,7 @@ class TutorProfileTest extends TestCase
 
     private function viewer(): User
     {
-        return User::factory()->create(['is_tutor' => false]);
+        return User::factory()->student()->create();
     }
 
     /**
@@ -37,7 +37,7 @@ class TutorProfileTest extends TestCase
      */
     private function tutor(array $overrides = []): User
     {
-        return User::factory()->create(array_merge(['is_tutor' => true], $overrides));
+        return User::factory()->tutor()->create($overrides);
     }
 
     /**
@@ -54,7 +54,7 @@ class TutorProfileTest extends TestCase
     public function test_profil_hanya_untuk_tutor_atau_user_yang_punya_sesi(): void
     {
         $viewer = $this->viewer();
-        $student = User::factory()->create(['is_tutor' => false]);
+        $student = User::factory()->student()->create();
 
         $this->actingAs($viewer, 'sanctum')
             ->getJson("/api/tutors/{$student->id}")
@@ -62,16 +62,16 @@ class TutorProfileTest extends TestCase
             ->assertJsonPath('code', 'not_found');
     }
 
-    public function test_user_dengan_sesi_tetapi_bukan_tutor_tetap_bisa_diakses(): void
+    public function test_user_dengan_sesi_tetapi_bukan_tutor_tidak_tampil_publik(): void
     {
         $viewer = $this->viewer();
-        $owner = User::factory()->create(['is_tutor' => false]);
+        $owner = User::factory()->student()->create();
         $this->classSession($owner);
 
         $this->actingAs($viewer, 'sanctum')
             ->getJson("/api/tutors/{$owner->id}")
-            ->assertOk()
-            ->assertJsonPath('data.id', $owner->id);
+            ->assertNotFound()
+            ->assertJsonPath('code', 'not_found');
     }
 
     public function test_profil_wajib_login(): void

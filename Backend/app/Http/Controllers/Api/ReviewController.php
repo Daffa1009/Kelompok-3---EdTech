@@ -20,10 +20,7 @@ class ReviewController extends Controller
      */
     public function indexForTutor(User $user): JsonResponse
     {
-        abort_unless(
-            $user->is_tutor || $user->classSessions()->exists(),
-            404,
-        );
+        abort_unless($user->isApprovedTutor(), 404);
 
         $reviews = Review::query()
             ->whereHas(
@@ -69,6 +66,14 @@ class ReviewController extends Controller
         ClassSession $classSession,
     ): JsonResponse {
         $user = $request->user();
+
+        if (! $user->isStudent()) {
+            throw new ApiException(
+                'Hanya siswa yang bisa memberi rating.',
+                'students_only',
+                403,
+            );
+        }
 
         $isConfirmed = $classSession->enrollments()
             ->where('student_id', $user->id)

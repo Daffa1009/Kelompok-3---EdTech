@@ -26,7 +26,7 @@ class PaymentTest extends TestCase
 
     private function student(): User
     {
-        return User::factory()->create(['is_tutor' => false]);
+        return User::factory()->student()->create();
     }
 
     /**
@@ -225,7 +225,7 @@ class PaymentTest extends TestCase
 
     public function test_tutor_membatalkan_sesi_menjadikan_enrollment_cancelled_dan_refund_pending(): void
     {
-        $tutor = User::factory()->create(['is_tutor' => true]);
+        $tutor = User::factory()->tutor()->create();
         $session = ClassSession::factory()->create([
             'tutor_id' => $tutor->id,
             'start_time' => now()->addDays(2),

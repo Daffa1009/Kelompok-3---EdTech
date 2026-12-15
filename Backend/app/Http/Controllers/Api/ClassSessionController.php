@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Exceptions\ApiException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\StoreClassSessionRequest;
 use App\Http\Requests\UpdateClassSessionRequest;
@@ -24,6 +25,11 @@ class ClassSessionController extends Controller
 
         $query = ClassSession::query()
             ->with('tutor.userSubjects')
+            ->whereHas(
+                'tutor',
+                fn ($tutor) => $tutor->where('role', 'tutor')
+                    ->where('tutor_status', 'approved'),
+            )
             ->withCount([
                 'enrollments as occupied_count' => fn ($enrollments) => $enrollments->active(),
             ])
@@ -77,7 +83,13 @@ class ClassSessionController extends Controller
 
     public function store(StoreClassSessionRequest $request): JsonResponse
     {
-        Gate::authorize('create', ClassSession::class);
+        if (! $request->user()->isApprovedTutor()) {
+            throw new ApiException(
+                'Akun tutor belum terverifikasi. Tunggu persetujuan admin.',
+                'tutor_not_verified',
+                403,
+            );
+        }
 
         $session = $request->user()
             ->classSessions()
@@ -150,7 +162,7 @@ class ClassSessionController extends Controller
 
     public function mine(Request $request): JsonResponse
     {
-        abort_unless($request->user()->is_tutor, 403);
+        abort_unless($request->user()->isTutor(), 403);
 
         $sessions = $request->user()
             ->classSessions()

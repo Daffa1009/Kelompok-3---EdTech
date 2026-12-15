@@ -32,12 +32,12 @@ class ClassMessageTest extends TestCase
 
     private function tutor(): User
     {
-        return User::factory()->create(['is_tutor' => true]);
+        return User::factory()->tutor()->create();
     }
 
     private function student(): User
     {
-        return User::factory()->create(['is_tutor' => false]);
+        return User::factory()->student()->create();
     }
 
     /**

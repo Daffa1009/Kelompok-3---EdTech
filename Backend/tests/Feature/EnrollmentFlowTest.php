@@ -28,7 +28,7 @@ class EnrollmentFlowTest extends TestCase
 
     private function student(): User
     {
-        return User::factory()->create(['is_tutor' => false]);
+        return User::factory()->student()->create();
     }
 
     /**
@@ -252,13 +252,13 @@ class EnrollmentFlowTest extends TestCase
 
     public function test_tutor_tidak_bisa_mendaftar_sesi_sendiri(): void
     {
-        $tutor = User::factory()->create(['is_tutor' => true]);
+        $tutor = User::factory()->tutor()->create();
         $session = $this->makeSession(['tutor_id' => $tutor->id]);
 
         $this->actingAs($tutor, 'sanctum')
             ->postJson("/api/class-sessions/{$session->id}/enroll")
-            ->assertStatus(422)
-            ->assertJsonPath('code', 'own_session');
+            ->assertForbidden()
+            ->assertJsonPath('code', 'students_only');
     }
 
     public function test_tidak_bisa_mendaftar_sesi_cancelled(): void

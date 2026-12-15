@@ -24,7 +24,9 @@ class TestingSeeder extends Seeder
             [
                 'name' => 'Tutor Testing',
                 'password' => 'password123',
-                'is_tutor' => true,
+                'role' => User::ROLE_TUTOR,
+                'tutor_status' => User::TUTOR_APPROVED,
+                'verified_at' => now(),
                 'bio' => 'Akun tutor untuk pengujian kelas live dan rating.',
             ],
         );
@@ -34,7 +36,7 @@ class TestingSeeder extends Seeder
             [
                 'name' => 'Siswa Testing',
                 'password' => 'password123',
-                'is_tutor' => false,
+                'role' => User::ROLE_STUDENT,
                 'bio' => 'Akun siswa untuk pengujian kelas live dan rating.',
             ],
         );
@@ -44,7 +46,7 @@ class TestingSeeder extends Seeder
             [
                 'name' => 'Siswa Belum Terdaftar',
                 'password' => 'password123',
-                'is_tutor' => false,
+                'role' => User::ROLE_STUDENT,
                 'bio' => 'Akun untuk menguji penolakan non-peserta.',
             ],
         );

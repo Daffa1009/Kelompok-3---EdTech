@@ -37,8 +37,8 @@ class MyEnrollmentTest extends TestCase
 
     public function test_tab_upcoming_hanya_sesi_aktif_yang_belum_selesai(): void
     {
-        $student = User::factory()->create(['is_tutor' => false]);
-        $tutor = User::factory()->create(['is_tutor' => true]);
+        $student = User::factory()->student()->create();
+        $tutor = User::factory()->tutor()->create();
 
         $upcoming = ClassSession::factory()->create([
             'tutor_id' => $tutor->id,
@@ -123,8 +123,8 @@ class MyEnrollmentTest extends TestCase
 
     public function test_tab_done_berisi_sesi_selesai_dan_dibatalkan(): void
     {
-        $student = User::factory()->create(['is_tutor' => false]);
-        $tutor = User::factory()->create(['is_tutor' => true]);
+        $student = User::factory()->student()->create();
+        $tutor = User::factory()->tutor()->create();
 
         $done = ClassSession::factory()->create([
             'tutor_id' => $tutor->id,
@@ -170,8 +170,8 @@ class MyEnrollmentTest extends TestCase
 
     public function test_tab_tidak_valid_dianggap_upcoming(): void
     {
-        $student = User::factory()->create(['is_tutor' => false]);
-        $tutor = User::factory()->create(['is_tutor' => true]);
+        $student = User::factory()->student()->create();
+        $tutor = User::factory()->tutor()->create();
         $session = ClassSession::factory()->create([
             'tutor_id' => $tutor->id,
             'start_time' => Carbon::parse('2026-12-11 10:00:00'),
@@ -192,9 +192,9 @@ class MyEnrollmentTest extends TestCase
 
     public function test_tidak_menampilkan_enrollment_milik_siswa_lain(): void
     {
-        $student = User::factory()->create(['is_tutor' => false]);
-        $other = User::factory()->create(['is_tutor' => false]);
-        $tutor = User::factory()->create(['is_tutor' => true]);
+        $student = User::factory()->student()->create();
+        $other = User::factory()->student()->create();
+        $tutor = User::factory()->tutor()->create();
         $session = ClassSession::factory()->create([
             'tutor_id' => $tutor->id,
             'start_time' => Carbon::parse('2026-12-11 10:00:00'),

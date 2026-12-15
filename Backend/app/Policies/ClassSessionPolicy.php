@@ -9,7 +9,7 @@ class ClassSessionPolicy
 {
     public function create(User $user): bool
     {
-        return (bool) $user->is_tutor;
+        return $user->isApprovedTutor();
     }
 
     public function update(User $user, ClassSession $classSession): bool
@@ -22,5 +22,10 @@ class ClassSessionPolicy
     public function cancel(User $user, ClassSession $classSession): bool
     {
         return $classSession->tutor_id === $user->id;
+    }
+
+    public function viewParticipants(User $user, ClassSession $classSession): bool
+    {
+        return $user->isAdmin() || $classSession->tutor_id === $user->id;
     }
 }

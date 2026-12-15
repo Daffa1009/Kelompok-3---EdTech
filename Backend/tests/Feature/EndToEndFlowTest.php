@@ -47,8 +47,8 @@ class EndToEndFlowTest extends TestCase
 
     public function test_satu_siklus_penuh_tutor_buat_sesi_sampai_siswa_rating(): void
     {
-        $tutor = User::factory()->create(['is_tutor' => true]);
-        $student = User::factory()->create(['is_tutor' => false]);
+        $tutor = User::factory()->tutor()->create();
+        $student = User::factory()->student()->create();
 
         // 1. Tutor membuat agenda sesi gratis yang mulai 5 menit lagi.
         $create = $this->actingAs($tutor, 'sanctum')
@@ -95,7 +95,7 @@ class EndToEndFlowTest extends TestCase
             ->assertJsonPath('data.0.status', 'confirmed');
 
         // 5. Kuota penuh: siswa lain tidak bisa mendaftar.
-        $otherStudent = User::factory()->create(['is_tutor' => false]);
+        $otherStudent = User::factory()->student()->create();
 
         $this->actingAs($otherStudent, 'sanctum')
             ->postJson("/api/class-sessions/{$sessionId}/enroll")

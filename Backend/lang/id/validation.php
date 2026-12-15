@@ -120,7 +120,6 @@ return [
         'password' => 'password',
         'password_confirmation' => 'konfirmasi password',
         'bio' => 'bio',
-        'is_tutor' => 'mode tutor',
         'avatar' => 'foto profil',
         'title' => 'judul',
         'subject' => 'mata pelajaran',

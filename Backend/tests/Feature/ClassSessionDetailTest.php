@@ -14,7 +14,7 @@ class ClassSessionDetailTest extends TestCase
 
     private function student(): User
     {
-        return User::factory()->create(['is_tutor' => false]);
+        return User::factory()->student()->create();
     }
 
     public function test_detail_wajib_login(): void
@@ -29,7 +29,8 @@ class ClassSessionDetailTest extends TestCase
     {
         $student = $this->student();
         $tutor = User::factory()->create([
-            'is_tutor' => true,
+            'role' => User::ROLE_TUTOR,
+            'tutor_status' => User::TUTOR_APPROVED,
             'name' => 'Nadia Putri',
             'bio' => 'Pengajar bahasa Inggris.',
             'institution' => 'SMA Negeri 3',
@@ -64,7 +65,7 @@ class ClassSessionDetailTest extends TestCase
 
     public function test_detail_menampilkan_enrollment_milik_user_sendiri(): void
     {
-        $tutor = User::factory()->create(['is_tutor' => true]);
+        $tutor = User::factory()->tutor()->create();
         $studentA = $this->student();
         $studentB = $this->student();
         $studentC = $this->student();
@@ -105,7 +106,7 @@ class ClassSessionDetailTest extends TestCase
 
     public function test_kursi_terisi_menghitung_confirmed_dan_pending_aktif_saja(): void
     {
-        $tutor = User::factory()->create(['is_tutor' => true]);
+        $tutor = User::factory()->tutor()->create();
         $student = $this->student();
 
         $session = ClassSession::factory()->create([
@@ -142,7 +143,7 @@ class ClassSessionDetailTest extends TestCase
 
     public function test_is_owner_benar_untuk_tutor_pemilik(): void
     {
-        $tutor = User::factory()->create(['is_tutor' => true]);
+        $tutor = User::factory()->tutor()->create();
         $session = ClassSession::factory()->create(['tutor_id' => $tutor->id]);
 
         $this->actingAs($tutor, 'sanctum')

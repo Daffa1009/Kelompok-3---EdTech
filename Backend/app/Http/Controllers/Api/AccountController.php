@@ -19,7 +19,7 @@ class AccountController extends Controller
     public function __construct(private readonly TutorStatsService $tutorStats) {}
 
     /**
-     * Statistik akun untuk mode tutor dan siswa sekaligus.
+     * Statistik akun; UI memilih blok sesuai role.
      */
     public function stats(Request $request): JsonResponse
     {
@@ -55,22 +55,19 @@ class AccountController extends Controller
     }
 
     /**
-     * Aktivitas terbaru sesuai mode yang dipilih.
+     * Aktivitas terbaru mengikuti role akun.
      */
     public function activity(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'mode' => ['sometimes', 'string', 'in:tutor,student'],
             'page' => ['sometimes', 'integer', 'min:1'],
         ], [
-            'mode.in' => 'Mode aktivitas harus tutor atau student.',
             'page.integer' => 'Halaman aktivitas harus berupa angka.',
             'page.min' => 'Halaman aktivitas minimal 1.',
         ]);
 
         $user = $request->user();
-        $mode = $validated['mode']
-            ?? ((bool) $user->is_tutor ? 'tutor' : 'student');
+        $mode = $user->isTutor() ? 'tutor' : 'student';
         $page = (int) ($validated['page'] ?? $request->query('page', 1));
 
         if ($mode === 'tutor') {

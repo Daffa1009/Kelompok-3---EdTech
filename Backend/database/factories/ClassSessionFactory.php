@@ -2,11 +2,12 @@
 
 namespace Database\Factories;
 
+use App\Models\ClassSession;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
- * @extends \Illuminate\Database\Eloquent\Factories\Factory<\App\Models\ClassSession>
+ * @extends Factory<ClassSession>
  */
 class ClassSessionFactory extends Factory
 {
@@ -16,7 +17,7 @@ class ClassSessionFactory extends Factory
     public function definition(): array
     {
         return [
-            'tutor_id' => User::factory()->state(['is_tutor' => true]),
+            'tutor_id' => User::factory()->tutor(),
             'title' => fake()->sentence(4),
             'subject' => fake()->randomElement(['Matematika', 'Fisika', 'Bahasa Inggris']),
             'description' => fake()->sentence(),

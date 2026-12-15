@@ -23,6 +23,14 @@ class EnrollmentController extends Controller
         ClassSession $classSession,
         EnrollmentService $enrollments,
     ): JsonResponse {
+        if (! $request->user()->isStudent()) {
+            throw new ApiException(
+                'Hanya siswa yang bisa mendaftar sesi.',
+                'students_only',
+                403,
+            );
+        }
+
         $validated = $request->validate([
             'payment_channel' => ['sometimes', 'string', 'in:web,mobile'],
         ]);

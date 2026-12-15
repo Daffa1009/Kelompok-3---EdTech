@@ -6,6 +6,7 @@ use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Http\Request;
@@ -17,7 +18,11 @@ use Laravel\Sanctum\HasApiTokens;
     'email',
     'password',
     'avatar_path',
-    'is_tutor',
+    'role',
+    'tutor_status',
+    'rejection_reason',
+    'verified_at',
+    'verified_by',
     'bio',
     'institution',
     'education',
@@ -31,6 +36,18 @@ class User extends Authenticatable
     /** @use HasFactory<UserFactory> */
     use HasApiTokens, HasFactory, Notifiable;
 
+    public const ROLE_STUDENT = 'student';
+
+    public const ROLE_TUTOR = 'tutor';
+
+    public const ROLE_ADMIN = 'admin';
+
+    public const TUTOR_PENDING = 'pending';
+
+    public const TUTOR_APPROVED = 'approved';
+
+    public const TUTOR_REJECTED = 'rejected';
+
     /**
      * Get the attributes that should be cast.
      *
@@ -41,10 +58,35 @@ class User extends Authenticatable
         return [
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
-            'is_tutor' => 'boolean',
+            'verified_at' => 'datetime',
             'rating_avg' => 'float',
             'rating_count' => 'integer',
         ];
+    }
+
+    public function isStudent(): bool
+    {
+        return $this->role === self::ROLE_STUDENT;
+    }
+
+    public function isTutor(): bool
+    {
+        return $this->role === self::ROLE_TUTOR;
+    }
+
+    public function isAdmin(): bool
+    {
+        return $this->role === self::ROLE_ADMIN;
+    }
+
+    public function isApprovedTutor(): bool
+    {
+        return $this->isTutor() && $this->tutor_status === self::TUTOR_APPROVED;
+    }
+
+    public function verifiedBy(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'verified_by');
     }
 
     public function classSessions(): HasMany

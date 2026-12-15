@@ -13,7 +13,7 @@ class PublicClassSessionTest extends TestCase
 
     private function student(): User
     {
-        return User::factory()->create(['is_tutor' => false]);
+        return User::factory()->student()->create();
     }
 
     public function test_daftar_sesi_wajib_login(): void
@@ -202,7 +202,8 @@ class PublicClassSessionTest extends TestCase
     {
         $student = $this->student();
         $tutor = User::factory()->create([
-            'is_tutor' => true,
+            'role' => User::ROLE_TUTOR,
+            'tutor_status' => User::TUTOR_APPROVED,
             'name' => 'Raka Pratama',
             'bio' => 'Pengajar matematika.',
             'institution' => 'SMA Negeri 2',

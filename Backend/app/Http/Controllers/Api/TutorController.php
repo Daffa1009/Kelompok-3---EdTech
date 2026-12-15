@@ -15,15 +15,11 @@ class TutorController extends Controller
     public function __construct(private readonly TutorStatsService $stats) {}
 
     /**
-     * Profil publik tutor. Hanya untuk user yang berstatus tutor atau pernah
-     * memiliki sesi; selain itu dianggap tidak ada (404).
+     * Profil publik tutor. Tutor pending/rejected dianggap tidak ada (404).
      */
     public function show(Request $request, User $user): JsonResponse
     {
-        abort_unless(
-            $user->is_tutor || $user->classSessions()->exists(),
-            404,
-        );
+        abort_unless($user->isApprovedTutor(), 404);
 
         $stats = $this->stats->forTutor($user);
 

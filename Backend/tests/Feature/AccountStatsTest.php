@@ -29,12 +29,12 @@ class AccountStatsTest extends TestCase
 
     private function tutor(): User
     {
-        return User::factory()->create(['is_tutor' => true]);
+        return User::factory()->tutor()->create();
     }
 
     private function student(): User
     {
-        return User::factory()->create(['is_tutor' => false]);
+        return User::factory()->student()->create();
     }
 
     /**
@@ -53,7 +53,8 @@ class AccountStatsTest extends TestCase
     public function test_statistik_tutor_menghitung_sesi_selesai_dan_siswa_unik(): void
     {
         $tutor = User::factory()->create([
-            'is_tutor' => true,
+            'role' => User::ROLE_TUTOR,
+            'tutor_status' => User::TUTOR_APPROVED,
             'rating_avg' => 4.5,
             'rating_count' => 2,
         ]);

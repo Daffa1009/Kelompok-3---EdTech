@@ -20,6 +20,7 @@ class TutorResource extends JsonResource
             'bio' => $this->bio,
             'institution' => $this->institution,
             'education' => $this->education,
+            'verified' => $this->tutor_status === 'approved',
             'expertise_subjects' => $this->resource->subjectValues('expertise'),
             'rating_avg' => (float) $this->rating_avg,
             'rating_count' => (int) $this->rating_count,

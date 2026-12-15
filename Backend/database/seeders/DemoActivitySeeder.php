@@ -303,7 +303,7 @@ class DemoActivitySeeder extends Seeder
     private function refreshTutorRatings(): void
     {
         User::query()
-            ->where('is_tutor', true)
+            ->where('role', User::ROLE_TUTOR)
             ->each(function (User $tutor): void {
                 $stats = Review::query()
                     ->join(

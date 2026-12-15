@@ -30,12 +30,12 @@ class AccountActivityTest extends TestCase
 
     private function tutor(): User
     {
-        return User::factory()->create(['is_tutor' => true]);
+        return User::factory()->tutor()->create();
     }
 
     private function student(): User
     {
-        return User::factory()->create(['is_tutor' => false]);
+        return User::factory()->student()->create();
     }
 
     /**
@@ -141,7 +141,8 @@ class AccountActivityTest extends TestCase
     {
         $student = $this->student();
         $tutor = User::factory()->create([
-            'is_tutor' => true,
+            'role' => User::ROLE_TUTOR,
+            'tutor_status' => User::TUTOR_APPROVED,
             'name' => 'Nadia Putri',
         ]);
 
@@ -224,7 +225,7 @@ class AccountActivityTest extends TestCase
             ->assertJsonPath('meta.page', 2);
     }
 
-    public function test_mode_aktivitas_default_dan_validasi(): void
+    public function test_aktivitas_mengikuti_role_dan_validasi_halaman(): void
     {
         $tutor = $this->tutor();
         $student = $this->student();
@@ -240,9 +241,9 @@ class AccountActivityTest extends TestCase
             ->assertJsonPath('meta.mode', 'student');
 
         $this->actingAs($student, 'sanctum')
-            ->getJson('/api/me/activity?mode=admin')
+            ->getJson('/api/me/activity?page=0')
             ->assertStatus(422)
-            ->assertJsonPath('errors.mode.0', 'Mode aktivitas harus tutor atau student.');
+            ->assertJsonPath('errors.page.0', 'Halaman aktivitas minimal 1.');
     }
 
     public function test_aktivitas_wajib_login(): void

@@ -13,7 +13,7 @@ class ProfileTest extends TestCase
 
     private function student(): User
     {
-        return User::factory()->create(['is_tutor' => false]);
+        return User::factory()->student()->create();
     }
 
     public function test_daftar_mapel_bisa_diakses_publik_dan_berasal_dari_satu_sumber(): void
@@ -134,34 +134,32 @@ class ProfileTest extends TestCase
         ]);
     }
 
-    public function test_berpindah_mode_tidak_menghapus_data_tutor_maupun_siswa(): void
+    public function test_role_tidak_bisa_dinaikkan_sendiri_lewat_patch_me(): void
     {
         $user = $this->student();
         $user->userSubjects()->createMany([
             ['subject' => 'MATEMATIKA', 'kind' => 'expertise'],
             ['subject' => 'FISIKA', 'kind' => 'interest'],
         ]);
-        $user->forceFill([
-            'institution' => 'Kampus A',
-            'education' => 'S1 Fisika',
-            'grade_level' => 'mahasiswa',
-        ])->save();
 
         $this->actingAs($user, 'sanctum')
-            ->patchJson('/api/me', ['is_tutor' => true])
+            ->patchJson('/api/me', [
+                'role' => 'admin',
+                'tutor_status' => 'approved',
+                'name' => 'Nama Tetap Siswa',
+            ])
             ->assertOk()
-            ->assertJsonPath('data.is_tutor', true)
-            ->assertJsonPath('data.institution', 'Kampus A')
+            ->assertJsonPath('data.role', 'student')
+            ->assertJsonPath('data.tutor_status', null)
+            ->assertJsonPath('data.name', 'Nama Tetap Siswa')
             ->assertJsonPath('data.expertise_subjects', ['MATEMATIKA'])
             ->assertJsonPath('data.interest_subjects', ['FISIKA']);
 
-        $this->actingAs($user, 'sanctum')
-            ->patchJson('/api/me', ['is_tutor' => false])
-            ->assertOk()
-            ->assertJsonPath('data.is_tutor', false)
-            ->assertJsonPath('data.expertise_subjects', ['MATEMATIKA'])
-            ->assertJsonPath('data.interest_subjects', ['FISIKA']);
-
+        $this->assertDatabaseHas('users', [
+            'id' => $user->id,
+            'role' => 'student',
+            'tutor_status' => null,
+        ]);
         $this->assertDatabaseCount('user_subjects', 2);
     }
 

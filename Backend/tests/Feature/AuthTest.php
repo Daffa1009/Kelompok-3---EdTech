@@ -25,7 +25,9 @@ class AuthTest extends TestCase
                     'name',
                     'email',
                     'avatar_path',
-                    'is_tutor',
+                    'role',
+                    'tutor_status',
+                    'verified',
                     'bio',
                     'rating_avg',
                     'rating_count',
@@ -33,7 +35,8 @@ class AuthTest extends TestCase
                 'token',
             ])
             ->assertJsonPath('user.name', 'Siti Rahma')
-            ->assertJsonPath('user.is_tutor', false)
+            ->assertJsonPath('user.role', 'student')
+            ->assertJsonPath('user.tutor_status', null)
             ->assertJsonPath('user.rating_avg', 0);
 
         $this->assertDatabaseHas('users', ['email' => 'siti@example.com']);
@@ -106,7 +109,6 @@ class AuthTest extends TestCase
         $user = User::factory()->create([
             'name' => 'Nama Awal',
             'bio' => null,
-            'is_tutor' => false,
         ]);
         $token = $user->createToken('auth_token')->plainTextToken;
 
@@ -114,23 +116,23 @@ class AuthTest extends TestCase
             ->getJson('/api/me')
             ->assertOk()
             ->assertJsonPath('data.name', 'Nama Awal')
-            ->assertJsonPath('data.is_tutor', false);
+            ->assertJsonPath('data.role', 'student');
 
         $this->withToken($token)
             ->patchJson('/api/me', [
                 'name' => 'Nama Baru',
                 'bio' => 'Suka mengajar matematika.',
-                'is_tutor' => true,
+                'role' => 'admin',
             ])
             ->assertOk()
             ->assertJsonPath('data.name', 'Nama Baru')
             ->assertJsonPath('data.bio', 'Suka mengajar matematika.')
-            ->assertJsonPath('data.is_tutor', true);
+            ->assertJsonPath('data.role', 'student');
 
         $this->assertDatabaseHas('users', [
             'id' => $user->id,
             'name' => 'Nama Baru',
-            'is_tutor' => true,
+            'role' => 'student',
         ]);
     }
 
